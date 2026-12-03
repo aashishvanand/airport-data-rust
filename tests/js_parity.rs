@@ -341,3 +341,55 @@ fn time_helpers() {
     );
     assert!(db.format_airport_time("NRT", nrt, "%Q").is_err());
 }
+
+#[test]
+fn search_matches_multi_word_typos() {
+    let db = AirportData::new();
+    for (query, want, score) in [
+        ("John F Kenedy", "JFK", 929.57),
+        ("Charles de Gaule", "CDG", 926.81),
+        ("Kenedy Internatonal", "JFK", 729.57),
+        ("heathrow airprt", "LHR", 927.8),
+    ] {
+        let results = db.search(query, &SearchOptions::default()).unwrap();
+        assert_eq!(code(results[0].airport), want, "{query}");
+        assert_eq!(results[0].score, score, "{query}");
+        assert_eq!(results[0].match_type, MatchType::Fuzzy, "{query}");
+    }
+    assert!(!search("Kenedy zzzzzz", &SearchOptions::default()).contains(&"JFK".to_string()));
+    let strict = SearchOptions {
+        fuzzy: false,
+        ..Default::default()
+    };
+    assert!(search("John F Kenedy", &strict).is_empty());
+}
+
+#[test]
+fn no_retired_time_zone_names() {
+    let db = AirportData::new();
+    let retired = [
+        "America/Godthab",
+        "America/Yellowknife",
+        "America/Thunder_Bay",
+        "America/Pangnirtung",
+        "America/Rainy_River",
+        "Europe/Kiev",
+    ];
+    let all = db.find_airports(&AirportFilter::default());
+    assert!(all.iter().all(|a| !retired.contains(&a.timezone.as_str())));
+}
+
+#[cfg(feature = "time")]
+#[test]
+fn current_time_zone_names() {
+    use chrono::{TimeZone, Utc};
+    let db = AirportData::new();
+    let at = Utc.with_ymd_and_hms(2026, 7, 1, 12, 0, 0).unwrap();
+    let goh = db.get_local_time("GOH", at).unwrap();
+    assert_eq!(goh.time_zone, "America/Nuuk");
+    assert_eq!(goh.iso, "2026-07-01T11:00:00-01:00");
+    assert_eq!(
+        db.get_local_time("KBP", at).unwrap().time_zone,
+        "Europe/Kyiv"
+    );
+}

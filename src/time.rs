@@ -29,6 +29,49 @@ pub struct AirportLocalTime {
     pub local: DateTime<FixedOffset>,
 }
 
+/// Retired IANA zone names and their current names. The bundled chrono-tz data still
+/// knows the old names, but mapping them keeps the reported zone current.
+pub(crate) const LEGACY_TIMEZONES: &[(&str, &str)] = &[
+    ("America/Godthab", "America/Nuuk"),
+    ("America/Pangnirtung", "America/Iqaluit"),
+    ("America/Rainy_River", "America/Winnipeg"),
+    ("America/Thunder_Bay", "America/Toronto"),
+    ("America/Nipigon", "America/Toronto"),
+    ("America/Yellowknife", "America/Edmonton"),
+    ("America/Montreal", "America/Toronto"),
+    ("America/Santa_Isabel", "America/Tijuana"),
+    ("America/Buenos_Aires", "America/Argentina/Buenos_Aires"),
+    ("America/Indianapolis", "America/Indiana/Indianapolis"),
+    ("Europe/Kiev", "Europe/Kyiv"),
+    ("Europe/Uzhgorod", "Europe/Kyiv"),
+    ("Europe/Zaporozhye", "Europe/Kyiv"),
+    ("Asia/Calcutta", "Asia/Kolkata"),
+    ("Asia/Katmandu", "Asia/Kathmandu"),
+    ("Asia/Rangoon", "Asia/Yangon"),
+    ("Asia/Saigon", "Asia/Ho_Chi_Minh"),
+    ("Asia/Dacca", "Asia/Dhaka"),
+    ("Asia/Thimbu", "Asia/Thimphu"),
+    ("Asia/Ulan_Bator", "Asia/Ulaanbaatar"),
+    ("Asia/Choibalsan", "Asia/Ulaanbaatar"),
+    ("Asia/Chongqing", "Asia/Shanghai"),
+    ("Asia/Harbin", "Asia/Shanghai"),
+    ("Asia/Kashgar", "Asia/Urumqi"),
+    ("Atlantic/Faeroe", "Atlantic/Faroe"),
+    ("Australia/Currie", "Australia/Hobart"),
+    ("Pacific/Enderbury", "Pacific/Kanton"),
+    ("Pacific/Johnston", "Pacific/Honolulu"),
+    ("Pacific/Ponape", "Pacific/Pohnpei"),
+    ("Pacific/Truk", "Pacific/Chuuk"),
+    ("Africa/Asmera", "Africa/Asmara"),
+];
+
+fn current_time_zone_name(name: &str) -> &str {
+    LEGACY_TIMEZONES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name, |(_, current)| current)
+}
+
 fn offset_seconds(tz: Tz, at: DateTime<Utc>) -> i32 {
     at.with_timezone(&tz).offset().fix().local_minus_utc()
 }
@@ -44,7 +87,8 @@ impl AirportData {
     /// Resolves an airport (IATA or ICAO code) to its time zone.
     fn airport_time_zone(&self, code: &str) -> Result<Tz> {
         let airport = self.resolve_airport(code)?;
-        airport.timezone.parse::<Tz>().map_err(|_| {
+        let name = current_time_zone_name(&airport.timezone);
+        name.parse::<Tz>().map_err(|_| {
             AirportError::InvalidInput(format!(
                 "Unknown time zone '{}' for airport {}",
                 airport.timezone, code

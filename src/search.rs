@@ -260,6 +260,49 @@ fn city_aliases(key: &str) -> &'static [&'static str] {
 }
 
 /// Levenshtein distance of two ASCII strings, returning `max + 1` once it exceeds `max`.
+/// Edit distance of a multi-word query against a name ("john f kenedy" -> John F.
+/// Kennedy). Every query word must match some name word, as a prefix (0 edits) or
+/// within the word's own typo budget; the summed edits must stay within `max_edits`.
+/// Returns `max_edits + 1` when the name does not match.
+fn multi_token_distance<'a>(
+    q_tokens: &[&'a str],
+    name_tokens: &'a [String],
+    max_edits: usize,
+    cache: &mut HashMap<(&'a str, &'a str), usize>,
+) -> usize {
+    let mut total = 0;
+    for &token in q_tokens {
+        let mut best = max_edits + 1;
+        for name in name_tokens {
+            let d = *cache.entry((token, name.as_str())).or_insert_with(|| {
+                if name.starts_with(token) {
+                    return 0;
+                }
+                let budget = match token.len() {
+                    n if n >= 8 => 2,
+                    n if n >= 4 => 1,
+                    _ => 0,
+                };
+                let d = bounded_edit_distance(token.as_bytes(), name.as_bytes(), budget);
+                if d > budget {
+                    max_edits + 1
+                } else {
+                    d
+                }
+            });
+            best = best.min(d);
+            if best == 0 {
+                break;
+            }
+        }
+        total += best;
+        if total > max_edits {
+            return max_edits + 1;
+        }
+    }
+    total
+}
+
 fn bounded_edit_distance(a: &[u8], b: &[u8], max: usize) -> usize {
     if a.len().abs_diff(b.len()) > max {
         return max + 1;
@@ -336,6 +379,7 @@ pub(crate) fn ranked_search(
     let mut matched_city_codes: Vec<String> =
         city_aliases(&q).iter().map(|c| c.to_string()).collect();
     let mut scored: Vec<(usize, f64, MatchType)> = Vec::new();
+    let mut token_distances: HashMap<(&str, &str), usize> = HashMap::new();
 
     for (i, a) in AIRPORTS.iter().enumerate() {
         if !passes(a) {
@@ -379,16 +423,25 @@ pub(crate) fn ranked_search(
             if has_city {
                 best = bounded_edit_distance(q.as_bytes(), key.city.as_bytes(), max_edits);
             }
-            if best > max_edits && q_tokens.len() == 1 {
-                for token in &key.name_tokens {
-                    best = best.min(bounded_edit_distance(
-                        q.as_bytes(),
-                        token.as_bytes(),
-                        max_edits,
-                    ));
-                    if best == 1 {
-                        break;
+            if best > max_edits {
+                if q_tokens.len() == 1 {
+                    for token in &key.name_tokens {
+                        best = best.min(bounded_edit_distance(
+                            q.as_bytes(),
+                            token.as_bytes(),
+                            max_edits,
+                        ));
+                        if best == 1 {
+                            break;
+                        }
                     }
+                } else {
+                    best = best.min(multi_token_distance(
+                        &q_tokens,
+                        &key.name_tokens,
+                        max_edits,
+                        &mut token_distances,
+                    ));
                 }
             }
             (best <= max_edits).then_some((1000.0 - best as f64 * 200.0, MatchType::Fuzzy))
