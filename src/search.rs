@@ -270,10 +270,16 @@ fn multi_token_distance<'a>(
     max_edits: usize,
     cache: &mut HashMap<(&'a str, &'a str), usize>,
 ) -> usize {
-    let mut total = 0;
+    // Every query word must match a different name word; the edits add up and the total
+    // must stay within the query's budget ("john f kenedy" -> John F. Kennedy, but not
+    // "john john kenedy", which has one "john" too many). The cheapest assignment wins.
+    if q_tokens.len() > name_tokens.len() {
+        return max_edits + 1;
+    }
+    let mut candidates: Vec<Vec<(usize, usize)>> = Vec::with_capacity(q_tokens.len());
     for &token in q_tokens {
-        let mut best = max_edits + 1;
-        for name in name_tokens {
+        let mut options = Vec::new();
+        for (j, name) in name_tokens.iter().enumerate() {
             let d = *cache.entry((token, name.as_str())).or_insert_with(|| {
                 if name.starts_with(token) {
                     return 0;
@@ -290,17 +296,88 @@ fn multi_token_distance<'a>(
                     d
                 }
             });
-            best = best.min(d);
-            if best == 0 {
-                break;
+            if d <= max_edits {
+                options.push((d, j));
             }
         }
-        total += best;
-        if total > max_edits {
+        if options.is_empty() {
             return max_edits + 1;
         }
+        options.sort_unstable();
+        candidates.push(options);
     }
-    total
+    // Words with the fewest options first, so dead ends are found early.
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by_key(|&k| candidates[k].len());
+    let mut best = max_edits + 1;
+    let mut used = vec![false; name_tokens.len()];
+    assign_words(&candidates, &order, 0, 0, &mut used, &mut best);
+    best
+}
+
+/// Depth-first search for the cheapest assignment of query words to distinct name words.
+fn assign_words(
+    candidates: &[Vec<(usize, usize)>],
+    order: &[usize],
+    pos: usize,
+    total: usize,
+    used: &mut [bool],
+    best: &mut usize,
+) {
+    if total >= *best {
+        return;
+    }
+    if pos == order.len() {
+        *best = total;
+        return;
+    }
+    for &(d, j) in &candidates[order[pos]] {
+        if total + d >= *best {
+            break;
+        }
+        if used[j] {
+            continue;
+        }
+        used[j] = true;
+        assign_words(candidates, order, pos + 1, total + d, used, best);
+        used[j] = false;
+    }
+}
+
+/// Whether each query word starts a different name word ("john john" needs two "john"s).
+/// A small bipartite match: a word takes a free name word, or moves its owner elsewhere.
+fn prefixes_distinct_words(q_tokens: &[&str], name_tokens: &[String]) -> bool {
+    fn place(
+        qi: usize,
+        q_tokens: &[&str],
+        name_tokens: &[String],
+        owner: &mut [Option<usize>],
+        seen: &mut [bool],
+    ) -> bool {
+        for (ni, name) in name_tokens.iter().enumerate() {
+            if seen[ni] || !name.starts_with(q_tokens[qi]) {
+                continue;
+            }
+            seen[ni] = true;
+            let free = match owner[ni] {
+                None => true,
+                Some(other) => place(other, q_tokens, name_tokens, owner, seen),
+            };
+            if free {
+                owner[ni] = Some(qi);
+                return true;
+            }
+        }
+        false
+    }
+    if q_tokens.len() > name_tokens.len() {
+        return false;
+    }
+    let mut owner = vec![None; name_tokens.len()];
+    (0..q_tokens.len()).all(|qi| {
+        let mut seen = vec![false; name_tokens.len()];
+        place(qi, q_tokens, name_tokens, &mut owner, &mut seen)
+    })
 }
 
 fn bounded_edit_distance(a: &[u8], b: &[u8], max: usize) -> usize {
@@ -356,7 +433,7 @@ pub(crate) fn ranked_search(
     let type_filter: Option<HashSet<String>> = if opts.types.is_empty() {
         None
     } else {
-        Some(opts.types.iter().map(|t| t.to_lowercase()).collect())
+        Some(opts.types.iter().map(|t| t.trim().to_lowercase()).collect())
     };
     let passes = |a: &Airport| -> bool {
         if opts.scheduled_only && !a.scheduled_service {
@@ -408,6 +485,7 @@ pub(crate) fn ranked_search(
         } else if q_tokens
             .iter()
             .all(|t| key.name_tokens.iter().any(|n| n.starts_with(t)))
+            && (q_tokens.len() == 1 || prefixes_distinct_words(&q_tokens, &key.name_tokens))
         {
             Some((5000.0, MatchType::Name))
         } else if key.name.contains(&q) {
@@ -423,7 +501,7 @@ pub(crate) fn ranked_search(
             if has_city {
                 best = bounded_edit_distance(q.as_bytes(), key.city.as_bytes(), max_edits);
             }
-            if best > max_edits {
+            if best > 0 {
                 if q_tokens.len() == 1 {
                     for token in &key.name_tokens {
                         best = best.min(bounded_edit_distance(
@@ -431,7 +509,7 @@ pub(crate) fn ranked_search(
                             token.as_bytes(),
                             max_edits,
                         ));
-                        if best == 1 {
+                        if best <= 1 {
                             break;
                         }
                     }

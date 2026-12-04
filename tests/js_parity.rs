@@ -100,6 +100,15 @@ fn search_options() {
         ..Default::default()
     };
     assert_eq!(search("london", &gb), ["LHR", "LGW", "STN", "LTN", "LCY"]);
+    // Validation accepts padded types, so the filter must too.
+    let padded = SearchOptions {
+        types: vec![" LARGE_AIRPORT ".into()],
+        ..gb.clone()
+    };
+    assert_eq!(
+        search("london", &padded),
+        ["LHR", "LGW", "STN", "LTN", "LCY"]
+    );
     let strict = SearchOptions {
         fuzzy: false,
         ..Default::default()
@@ -311,11 +320,13 @@ fn time_helpers() {
             11.0,
             true,
         ),
+        // Morocco's Ramadan shift is a negative DST. 2025, because tzdb 2026f makes UTC+0
+        // permanent from October 2026, which turns the 2026 shift into the coming standard.
         (
             "CMN",
-            "2026-03-01T12:00:00Z",
+            "2025-03-15T12:00:00Z",
             "Africa/Casablanca",
-            "2026-03-01T12:00:00+00:00",
+            "2025-03-15T12:00:00+00:00",
             0.0,
             true,
         ),
@@ -362,21 +373,58 @@ fn search_matches_multi_word_typos() {
         ..Default::default()
     };
     assert!(search("John F Kenedy", &strict).is_empty());
+    // A name match closer than the city match decides the score: "sa josee" is
+    // 2 edits from the city "San Jose" but 1 from the name words "San" + "Jose".
+    assert_eq!(
+        search("sa josee", &SearchOptions::default())
+            .first()
+            .map(String::as_str),
+        Some("SJC")
+    );
 }
 
 #[test]
-fn no_retired_time_zone_names() {
+fn search_needs_a_distinct_name_word_per_query_word() {
+    // JFK's name has one "john": a second one must not reuse it, typo or not.
+    let wide = SearchOptions {
+        limit: 50,
+        ..Default::default()
+    };
+    for q in ["john john kenedy", "john john kennedy"] {
+        assert!(!search(q, &wide).contains(&"JFK".to_string()), "{q}");
+    }
+    let default = SearchOptions::default();
+    assert_eq!(
+        search("john kennedy", &default).first().map(String::as_str),
+        Some("JFK")
+    );
+    assert_eq!(
+        search("kenedy john", &default).first().map(String::as_str),
+        Some("JFK")
+    );
+}
+
+#[test]
+fn time_zone_names_and_lookup() {
     let db = AirportData::new();
-    let retired = [
-        "America/Godthab",
-        "America/Yellowknife",
-        "America/Thunder_Bay",
-        "America/Pangnirtung",
-        "America/Rainy_River",
-        "Europe/Kiev",
-    ];
     let all = db.find_airports(&AirportFilter::default());
-    assert!(all.iter().all(|a| !retired.contains(&a.timezone.as_str())));
+    // Retired spellings of the same location are renamed in the data...
+    assert!(all
+        .iter()
+        .all(|a| a.timezone != "America/Godthab" && a.timezone != "Europe/Kiev"));
+    // ...but a zone IANA merged into another is still the airport's own zone.
+    let yqt = db.get_airport_by_iata("YQT").unwrap();
+    assert_eq!(yqt.timezone, "America/Thunder_Bay");
+    assert!(codes(db.get_airports_by_timezone("America/Yellowknife")).contains(&"YZF".to_string()));
+    // A retired spelling finds the airports under the current name.
+    for (retired, current, member) in [
+        ("Europe/Kiev", "Europe/Kyiv", "KBP"),
+        (" America/Godthab ", "America/Nuuk", "GOH"),
+    ] {
+        let want = codes(db.get_airports_by_timezone(current));
+        assert!(want.contains(&member.to_string()));
+        assert_eq!(codes(db.get_airports_by_timezone(retired)), want);
+    }
 }
 
 #[cfg(feature = "time")]
@@ -392,4 +440,35 @@ fn current_time_zone_names() {
         db.get_local_time("KBP", at).unwrap().time_zone,
         "Europe/Kyiv"
     );
+    let jan = Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap();
+    let yzf = db.get_local_time("YZF", jan).unwrap();
+    assert_eq!(yzf.time_zone, "America/Yellowknife");
+    assert_eq!(yzf.utc_offset, -7.0);
+}
+
+#[cfg(feature = "time")]
+#[test]
+fn permanent_offset_change_is_not_dst() {
+    let db = AirportData::new();
+    for (code, instant, want) in [
+        // Moscow: summer time until 2010, permanent UTC+4 from March 2011, UTC+3 from October 2014.
+        ("SVO", "2010-07-01T12:00:00Z", true),
+        ("SVO", "2011-06-01T12:00:00Z", false),
+        ("SVO", "2014-12-01T12:00:00Z", false),
+        // Turkey: summer time in July 2016, made permanent in September 2016.
+        ("IST", "2016-07-01T12:00:00Z", true),
+        ("IST", "2016-11-01T12:00:00Z", false),
+        // Seasonal zones are unchanged, in both hemispheres.
+        ("DUB", "2026-07-01T12:00:00Z", true),
+        ("DUB", "2026-01-15T12:00:00Z", false),
+        ("SYD", "2026-01-15T12:00:00Z", true),
+        ("SYD", "2026-07-01T12:00:00Z", false),
+    ] {
+        let at = instant.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        assert_eq!(
+            db.get_local_time(code, at).unwrap().is_dst,
+            want,
+            "{code} {instant}"
+        );
+    }
 }

@@ -31,6 +31,7 @@ use std::io::Read;
 mod search;
 #[cfg(feature = "time")]
 mod time;
+mod tz_data;
 
 pub use search::{normalize_text, MatchType, SearchOptions, SearchResult};
 #[cfg(feature = "time")]
@@ -317,6 +318,14 @@ fn haversine_distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 // ---------------------------------------------------------------------------
 // Helper: match airport type filter
 // ---------------------------------------------------------------------------
+
+/// One key per location: the current name for a retired spelling ("Europe/Kiev" ->
+/// "Europe/Kyiv"), else the name itself.
+pub(crate) fn tz_key(name: &str) -> &str {
+    tz_data::TZ_RENAMES
+        .binary_search_by(|(old, _)| (*old).cmp(name))
+        .map_or(name, |i| tz_data::TZ_RENAMES[i].1)
+}
 
 fn type_matches(airport_type: &str, filter_type: &str) -> bool {
     let filter_lower = filter_type.trim().to_lowercase();
@@ -625,9 +634,14 @@ impl AirportData {
             .collect()
     }
 
-    /// Finds all airports within a specific timezone.
+    /// Finds all airports within a specific timezone. A retired spelling finds the
+    /// airports under its current name: "Europe/Kiev" finds those in "Europe/Kyiv".
     pub fn get_airports_by_timezone(&self, timezone: &str) -> Vec<&Airport> {
-        AIRPORTS.iter().filter(|a| a.timezone == timezone).collect()
+        let key = tz_key(timezone.trim());
+        AIRPORTS
+            .iter()
+            .filter(|a| tz_key(&a.timezone) == key)
+            .collect()
     }
 
     /// Finds airports matching multiple criteria.
