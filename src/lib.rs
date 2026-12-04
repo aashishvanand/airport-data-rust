@@ -1494,7 +1494,7 @@ mod tests {
         let d = db();
         assert!(!d.validate_icao_code("ABC"));
         assert!(!d.validate_icao_code("ABCDE"));
-        assert!(!d.validate_icao_code("abcd"));
+        assert!(!d.validate_icao_code("AB1!"));
         assert!(!d.validate_icao_code(""));
     }
 
