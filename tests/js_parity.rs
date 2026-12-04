@@ -458,6 +458,10 @@ fn permanent_offset_change_is_not_dst() {
         // Turkey: summer time in July 2016, made permanent in September 2016.
         ("IST", "2016-07-01T12:00:00Z", true),
         ("IST", "2016-11-01T12:00:00Z", false),
+        // Morocco: back to UTC+1 after Ramadan 2026, so its UTC+0 is DST even where tzdb 2026f
+        // makes UTC+0 permanent from October; after October it is the standard.
+        ("CMN", "2026-03-15T12:00:00Z", true),
+        ("CMN", "2026-12-01T12:00:00Z", false),
         // Seasonal zones are unchanged, in both hemispheres.
         ("DUB", "2026-07-01T12:00:00Z", true),
         ("DUB", "2026-01-15T12:00:00Z", false),

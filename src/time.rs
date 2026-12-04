@@ -72,14 +72,31 @@ fn year_offsets(tz: Tz, year: i32) -> Option<(i32, i32)> {
     Some((offset_seconds(tz, at(1)?), offset_seconds(tz, at(7)?)))
 }
 
+/// Whether a zone keeps `offset` from `local` to 1 January of the next year, checked on
+/// the 1st and 15th of each remaining month. A temporary shift such as Morocco's Ramadan
+/// change (about a month) ends before then; a permanent change does not.
+fn holds_until_next_year(tz: Tz, local: &DateTime<Tz>, offset: i32) -> bool {
+    (1..=12).all(|month| {
+        [1, 15].iter().all(|&day| {
+            match Utc
+                .with_ymd_and_hms(local.year(), month, day, 0, 0, 0)
+                .single()
+            {
+                Some(d) if d > local.with_timezone(&Utc) => offset_seconds(tz, d) == offset,
+                _ => true,
+            }
+        })
+    })
+}
+
 /// Whether `local` is shifted from its zone's standard offset.
 ///
 /// The standard offset is the lower of the January/July offsets, which works in both
 /// hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
 /// negative DST) as DST.
 ///
-/// A permanent change of the standard offset is not DST. When the new offset holds all
-/// of the next year: a backward change is the new standard (Moscow, October 2014;
+/// A permanent change of the standard offset is not DST. When the new offset holds from
+/// `local` through all of the next year: a backward change is the new standard (Moscow, October 2014;
 /// Morocco, October 2026); a forward one asks the zone's DST offset, which tells a DST
 /// period later made permanent (Turkey, summer 2016) from a new standard (Turkey after
 /// September 2016). It is only read for forward shifts because zones with negative DST
@@ -94,7 +111,9 @@ fn is_dst(tz: Tz, local: &DateTime<Tz>, offset: i32) -> bool {
     if offset == standard {
         return false;
     }
-    if year_offsets(tz, year + 1) == Some((offset, offset)) {
+    if year_offsets(tz, year + 1) == Some((offset, offset))
+        && holds_until_next_year(tz, local, offset)
+    {
         return offset > standard && !local.offset().dst_offset().is_zero();
     }
     true
