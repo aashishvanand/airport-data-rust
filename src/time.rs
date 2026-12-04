@@ -3,6 +3,7 @@
 use crate::{AirportData, AirportError, Result};
 use chrono::{DateTime, Datelike, FixedOffset, Offset, TimeZone, Utc};
 use chrono_tz::{OffsetComponents, Tz};
+use std::fmt::Write as _;
 
 use crate::tz_data::{TZ_BACKWARD_LINKS, TZ_RENAMES};
 
@@ -222,9 +223,14 @@ impl AirportData {
                 format
             )));
         }
-        Ok(at
-            .with_timezone(&tz)
-            .format_with_items(items.into_iter())
-            .to_string())
+        // `to_string` panics if formatting fails; report it as an error instead.
+        let mut out = String::new();
+        write!(
+            out,
+            "{}",
+            at.with_timezone(&tz).format_with_items(items.into_iter())
+        )
+        .map_err(|_| AirportError::InvalidInput(format!("Invalid time format: {}", format)))?;
+        Ok(out)
     }
 }
