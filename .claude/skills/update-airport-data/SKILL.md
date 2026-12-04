@@ -39,11 +39,13 @@ EOF
 ```
 
 If a field gains a new type (`NoneType`, `str` in a numeric field, and so on), check that the decoder below handles it
-and add a test for it. Also read the top of `../airport-data-js/CHANGELOG.md` for data fixes and breaking type changes.
+and add a test for it. Also read the top of the upstream changelog for data fixes and breaking type changes:
+`git -C ../airport-data-js show origin/main:CHANGELOG.md | head -80`.
 
 Decoder: the `deserialize_opt_i64` / `deserialize_opt_f64` / `deserialize_string_or_int` helpers in `src/lib.rs`.
-They accept number, `""`, and `null` (through `Option::<NumOrStr>`). A type they don't cover makes the whole dataset
-fail to load, so every test panics inside `once_cell`.
+`deserialize_opt_i64` / `deserialize_opt_f64` accept a number, a numeric string, `""` and `null` (through
+`Option::<NumOrStr>`). `deserialize_string_or_int` (used for `icao`) accepts a string or an integer but not `null`.
+A type they don't cover makes the whole dataset fail to load, so every test panics inside `once_cell`.
 
 ## 3. Regenerate derived files
 
@@ -59,6 +61,8 @@ Also check `.github/workflows/*.yml` action versions and any open dependabot PRs
 
 ## 5. Bump the version (patch for data-only updates)
 
+Add a `CHANGELOG.md` entry for the new version, listing the upstream data fixes.
+
 Edit `version` in `Cargo.toml`, then run `cargo check` so `Cargo.lock` picks it up.
 
 ## 6. Verify locally (same checks as CI)
@@ -72,22 +76,29 @@ cargo test
 If a test fails, confirm the failure comes from a real data change (new airport count, corrected
 coordinates, and so on) before you update the expected value.
 
-## 7. Commit and push main, then wait for CI
+## 7. Open a pull request into main, then wait for CI
 
-Stage explicit paths only. Never use `git add .`, because there are untracked local files.
+Never push to `main` or `release` directly. Stage explicit paths only, and never use `git add .`, because there are
+untracked local files. Also add any decoder or test file you changed (for example `src/lib.rs`, or `tests/js_parity.rs` when an expected count changes).
 
 ```bash
-git add Cargo.toml Cargo.lock data/airports.json src/lib.rs
+git checkout -b data/sync-X.Y.Z
+git add Cargo.toml Cargo.lock CHANGELOG.md data/airports.json
 git commit -m "feat: sync airport data with airport-data-js and bump version to X.Y.Z"
-git push origin main
-gh run list --branch main --limit 1        # then: gh run watch <id> --exit-status
+git push -u origin HEAD
+gh pr create --base main --fill
+gh pr checks --watch
 ```
+Merge the pull request once CI is green and the CodeRabbit review is addressed.
 
 ## 8. Release (only after CI on main is green; publishing is irreversible)
 
-Merging into `release` triggers CI and publishes to crates.io:
+Open a pull request from `main` into `release`:
 ```bash
-git checkout release && git pull --ff-only && git merge --ff-only main && git push origin release
-git checkout main
+gh pr create --base release --head main --title "Release X.Y.Z" --body "<summary from CHANGELOG.md>"
 ```
+`release` holds merge commits that are not on `main`, so don't fast-forward it; always merge through a pull request.
+They need no merging back into `main`.
+
+Merging it runs CI and publishes the `Cargo.toml` version to crates.io.
 Check the result at https://crates.io/crates/airport-data.
