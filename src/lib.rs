@@ -28,6 +28,15 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::io::Read;
 
+mod search;
+#[cfg(feature = "time")]
+mod time;
+mod tz_data;
+
+pub use search::{normalize_text, MatchType, SearchOptions, SearchResult};
+#[cfg(feature = "time")]
+pub use time::{AirportLocalTime, DEFAULT_TIME_FORMAT};
+
 // Embed the compressed data at compile time
 static COMPRESSED_DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/airports.json.gz"));
 
@@ -103,6 +112,14 @@ where
     }
 }
 
+/// Deserializes a string or null into a String (null becomes "").
+fn deserialize_string_or_null<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Deserializes "TRUE"/"FALSE" strings into bool.
 fn deserialize_bool_from_string<'de, D>(deserializer: D) -> std::result::Result<bool, D::Error>
 where
@@ -124,10 +141,16 @@ pub struct Airport {
     /// 4-letter ICAO code (may be empty for some airports)
     #[serde(deserialize_with = "deserialize_string_or_int")]
     pub icao: String,
+    /// FAA location identifier for US airports whose FAA code is not a 4-character
+    /// ICAO code (e.g. "80F"). Empty otherwise.
+    #[serde(default)]
+    pub faa_code: String,
     /// Timezone identifier (e.g. "Asia/Singapore")
     #[serde(rename = "time")]
     pub timezone: String,
-    /// UTC offset (can be fractional, e.g. 5.5 for India; None if unavailable)
+    /// UTC offset (can be fractional, e.g. 5.5 for India; None if unavailable).
+    /// This is a July snapshot that ignores daylight saving time; use
+    /// `AirportData::get_utc_offset` for the offset at a given moment.
     #[serde(deserialize_with = "deserialize_opt_f64")]
     pub utc: Option<f64>,
     /// 2-letter country code
@@ -136,6 +159,13 @@ pub struct Airport {
     pub continent: String,
     /// Airport name
     pub airport: String,
+    /// City or municipality served (e.g. "New York"). Empty when unknown.
+    #[serde(default, deserialize_with = "deserialize_string_or_null")]
+    pub city: String,
+    /// IATA city/metro area code (e.g. "NYC" for JFK, LGA and EWR). Equals the airport's
+    /// own IATA code for single-airport cities. Empty when unknown.
+    #[serde(default, deserialize_with = "deserialize_string_or_null")]
+    pub city_code: String,
     /// Latitude coordinate
     pub latitude: f64,
     /// Longitude coordinate
@@ -230,7 +260,7 @@ pub struct NearbyAirport {
     pub distance: f64,
 }
 
-/// Filters for advanced airport search.
+/// Filters for advanced airport search. Code fields are case-insensitive.
 #[derive(Debug, Clone, Default)]
 pub struct AirportFilter {
     pub country_code: Option<String>,
@@ -238,6 +268,12 @@ pub struct AirportFilter {
     pub airport_type: Option<String>,
     pub has_scheduled_service: Option<bool>,
     pub min_runway_ft: Option<i64>,
+    /// Exact city name (use `get_airports_by_city` for a case/accent-insensitive match).
+    pub city: Option<String>,
+    /// IATA city/metro code (e.g. "NYC").
+    pub city_code: Option<String>,
+    /// FAA location identifier (e.g. "80F").
+    pub faa_code: Option<String>,
 }
 
 /// Error types for the library.
@@ -283,8 +319,16 @@ fn haversine_distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 // Helper: match airport type filter
 // ---------------------------------------------------------------------------
 
+/// One key per location: the current name for a retired spelling ("Europe/Kiev" ->
+/// "Europe/Kyiv"), else the name itself.
+pub(crate) fn tz_key(name: &str) -> &str {
+    tz_data::TZ_RENAMES
+        .binary_search_by(|(old, _)| (*old).cmp(name))
+        .map_or(name, |i| tz_data::TZ_RENAMES[i].1)
+}
+
 fn type_matches(airport_type: &str, filter_type: &str) -> bool {
-    let filter_lower = filter_type.to_lowercase();
+    let filter_lower = filter_type.trim().to_lowercase();
     if filter_lower == "airport" {
         let at = airport_type.to_lowercase();
         at == "large_airport" || at == "medium_airport" || at == "small_airport"
@@ -296,12 +340,12 @@ fn type_matches(airport_type: &str, filter_type: &str) -> bool {
 /// Helper to apply AirportFilter to an airport.
 fn matches_filter(airport: &Airport, filter: &AirportFilter) -> bool {
     if let Some(ref cc) = filter.country_code {
-        if !airport.country_code.eq_ignore_ascii_case(cc) {
+        if !airport.country_code.eq_ignore_ascii_case(cc.trim()) {
             return false;
         }
     }
     if let Some(ref cont) = filter.continent {
-        if !airport.continent.eq_ignore_ascii_case(cont) {
+        if !airport.continent.eq_ignore_ascii_case(cont.trim()) {
             return false;
         }
     }
@@ -318,6 +362,21 @@ fn matches_filter(airport: &Airport, filter: &AirportFilter) -> bool {
     if let Some(min_runway) = filter.min_runway_ft {
         let runway = airport.runway_length.unwrap_or(0);
         if runway < min_runway {
+            return false;
+        }
+    }
+    if let Some(ref city) = filter.city {
+        if airport.city != *city {
+            return false;
+        }
+    }
+    if let Some(ref code) = filter.city_code {
+        if !airport.city_code.eq_ignore_ascii_case(code.trim()) {
+            return false;
+        }
+    }
+    if let Some(ref code) = filter.faa_code {
+        if !airport.faa_code.eq_ignore_ascii_case(code.trim()) {
             return false;
         }
     }
@@ -414,20 +473,21 @@ impl AirportData {
             .collect()
     }
 
-    /// Searches for airports by name (case-insensitive partial match).
-    ///
-    /// Query must be at least 2 characters.
+    /// Searches for airports by name (case- and accent-insensitive partial match, so
+    /// "Zurich" matches "Zürich"). The query needs at least 2 Latin letters or digits.
+    /// For city-aware, ranked results use [`AirportData::search`].
     pub fn search_by_name(&self, query: &str) -> Result<Vec<&Airport>> {
-        let q = query.trim();
+        let q = normalize_text(query);
         if q.len() < 2 {
             return Err(AirportError::InvalidInput(
-                "Search query must be at least 2 characters".to_string(),
+                "Search query must contain at least 2 Latin letters or digits".to_string(),
             ));
         }
-        let lower = q.to_lowercase();
         let results: Vec<&Airport> = AIRPORTS
             .iter()
-            .filter(|a| a.airport.to_lowercase().contains(&lower))
+            .enumerate()
+            .filter(|(i, _)| AirportData::normalized_name(*i).contains(&q))
+            .map(|(_, a)| a)
             .collect();
         Ok(results)
     }
@@ -435,6 +495,20 @@ impl AirportData {
     // =======================================================================
     // Geographic Functions
     // =======================================================================
+
+    /// Finds airports within a specified radius (km) of given coordinates, returning at
+    /// most `limit` airports (the nearest ones).
+    pub fn find_nearby_airports_with_limit(
+        &self,
+        lat: f64,
+        lon: f64,
+        radius_km: f64,
+        limit: usize,
+    ) -> Vec<NearbyAirport> {
+        let mut results = self.find_nearby_airports(lat, lon, radius_km);
+        results.truncate(limit);
+        results
+    }
 
     /// Finds airports within a specified radius (km) of given coordinates.
     ///
@@ -547,9 +621,27 @@ impl AirportData {
             .collect()
     }
 
-    /// Finds all airports within a specific timezone.
+    /// Like [`AirportData::get_airports_by_type`], returning at most `limit` airports.
+    pub fn get_airports_by_type_with_limit(
+        &self,
+        airport_type: &str,
+        limit: usize,
+    ) -> Vec<&Airport> {
+        AIRPORTS
+            .iter()
+            .filter(|a| type_matches(&a.airport_type, airport_type))
+            .take(limit)
+            .collect()
+    }
+
+    /// Finds all airports within a specific timezone. A retired spelling finds the
+    /// airports under its current name: "Europe/Kiev" finds those in "Europe/Kyiv".
     pub fn get_airports_by_timezone(&self, timezone: &str) -> Vec<&Airport> {
-        AIRPORTS.iter().filter(|a| a.timezone == timezone).collect()
+        let key = tz_key(timezone.trim());
+        AIRPORTS
+            .iter()
+            .filter(|a| tz_key(&a.timezone) == key)
+            .collect()
     }
 
     /// Finds airports matching multiple criteria.
@@ -564,22 +656,22 @@ impl AirportData {
     // Autocomplete & Links
     // =======================================================================
 
-    /// Provides autocomplete suggestions for search interfaces.
-    ///
-    /// Returns up to 10 airports matching the query by name or IATA code.
-    /// Query must be at least 2 characters.
+    /// Provides up to 10 autocomplete suggestions for search interfaces, ranked like
+    /// [`AirportData::search`] without typo tolerance: codes (including partial ICAO
+    /// codes), cities, metro codes and names, major airports first.
+    /// Queries shorter than 2 or longer than 100 characters return an empty `Vec`.
     pub fn get_autocomplete_suggestions(&self, query: &str) -> Vec<&Airport> {
-        let q = query.trim();
-        if q.len() < 2 {
+        let len = query.chars().count();
+        if !(2..=100).contains(&len) {
             return Vec::new();
         }
-        let lower = q.to_lowercase();
-        AIRPORTS
-            .iter()
-            .filter(|a| {
-                a.airport.to_lowercase().contains(&lower) || a.iata.to_lowercase().contains(&lower)
-            })
-            .take(10)
+        let opts = SearchOptions {
+            fuzzy: false,
+            ..SearchOptions::default()
+        };
+        search::ranked_search(query, &opts, None)
+            .into_iter()
+            .map(|(i, _, _)| &AIRPORTS[i])
             .collect()
     }
 
@@ -827,10 +919,10 @@ impl AirportData {
 
     /// Validates if an IATA code exists in the database.
     ///
-    /// Code must be exactly 3 uppercase letters.
+    /// Case-insensitive; returns false for anything that is not 3 letters.
     pub fn validate_iata_code(&self, code: &str) -> bool {
         let trimmed = code.trim();
-        if trimmed.len() != 3 || !trimmed.chars().all(|c| c.is_ascii_uppercase()) {
+        if trimmed.len() != 3 || !trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
             return false;
         }
         AIRPORTS
@@ -840,14 +932,10 @@ impl AirportData {
 
     /// Validates if an ICAO code exists in the database.
     ///
-    /// Code must be exactly 4 uppercase alphanumeric characters.
+    /// Case-insensitive; returns false for anything that is not 4 letters or digits.
     pub fn validate_icao_code(&self, code: &str) -> bool {
         let trimmed = code.trim();
-        if trimmed.len() != 4
-            || !trimmed
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        {
+        if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
             return false;
         }
         AIRPORTS
@@ -1379,7 +1467,7 @@ mod tests {
         let d = db();
         assert!(!d.validate_iata_code("ABCD"));
         assert!(!d.validate_iata_code("AB"));
-        assert!(!d.validate_iata_code("abc"));
+        assert!(!d.validate_iata_code("a1c"));
         assert!(!d.validate_iata_code(""));
     }
 
