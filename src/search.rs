@@ -244,6 +244,7 @@ fn city_aliases(key: &str) -> &'static [&'static str] {
         "cologne" => &["CGN"],
         "saint petersburg" | "st petersburg" => &["LED"],
         "rio" => &["RIO"],
+        "izmir" => &["IZM"],
         // Local names where the data uses the English name
         "roma" => &["ROM"],
         "milano" => &["MIL"],
@@ -575,7 +576,7 @@ impl AirportData {
     /// match pulls in the rest of the metro area, and common former names are recognized
     /// ("Bombay", "Peking", "Kiev", "Roma").
     ///
-    /// The query must be at most 100 characters with at least 2 letters or digits.
+    /// The query must be at most 100 characters with at least 2 Latin letters or digits.
     ///
     /// # Example
     /// ```
@@ -594,7 +595,7 @@ impl AirportData {
         }
         if normalize_text(query).len() < 2 {
             return Err(AirportError::InvalidInput(
-                "Search query must contain at least 2 letters or digits".to_string(),
+                "Search query must contain at least 2 Latin letters or digits".to_string(),
             ));
         }
         if options.limit < 1 || options.limit > 100 {

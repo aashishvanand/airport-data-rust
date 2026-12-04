@@ -476,3 +476,25 @@ fn permanent_offset_change_is_not_dst() {
         );
     }
 }
+
+#[test]
+fn review_data_fixes() {
+    let db = AirportData::new();
+    let mut izmir = codes(db.get_airports_by_city("Izmir").unwrap());
+    izmir.sort();
+    assert_eq!(izmir, ["ADB", "IGL"]);
+    for (iata, elevation, city) in [
+        ("CQW", 5730, "Wulong"), // OurAirports has metres: 1747
+        ("HTT", 9662, "Mengnai"),
+        ("PZI", 6483, "Panzhihua (Renhe)"),
+        ("CXR", 40, "Nha Trang"),
+        ("ENU", 466, "Enugu"),
+    ] {
+        let a = db.get_airport_by_iata(iata).unwrap();
+        assert_eq!(
+            (a.elevation_ft, a.city.as_str()),
+            (Some(elevation), city),
+            "{iata}"
+        );
+    }
+}

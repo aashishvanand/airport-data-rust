@@ -474,13 +474,13 @@ impl AirportData {
     }
 
     /// Searches for airports by name (case- and accent-insensitive partial match, so
-    /// "Zurich" matches "Zürich"). The query needs at least 2 letters or digits.
+    /// "Zurich" matches "Zürich"). The query needs at least 2 Latin letters or digits.
     /// For city-aware, ranked results use [`AirportData::search`].
     pub fn search_by_name(&self, query: &str) -> Result<Vec<&Airport>> {
         let q = normalize_text(query);
         if q.len() < 2 {
             return Err(AirportError::InvalidInput(
-                "Search query must contain at least 2 letters or digits".to_string(),
+                "Search query must contain at least 2 Latin letters or digits".to_string(),
             ));
         }
         let results: Vec<&Airport> = AIRPORTS
