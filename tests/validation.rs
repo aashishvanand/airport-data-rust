@@ -115,6 +115,7 @@ fn largest_airports() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn every_filter_field() {
     let db = AirportData::new();
     let lhr = db.get_airport_by_iata("LHR").unwrap();

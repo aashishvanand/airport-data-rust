@@ -21,7 +21,8 @@ cargo build
 
 ```bash
 cargo test --all-features
-cargo test --no-default-features
+cargo test --no-default-features                       # lite dataset
+cargo test --no-default-features --features time,tools # lite dataset, other features on
 ```
 
 ### Running Lints

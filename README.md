@@ -16,10 +16,29 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-airport-data = "1"
+airport-data = "2"
 ```
 
 Requires Rust 1.82 or later.
+
+### Smaller builds: the lite dataset
+
+The default feature `full` embeds every airport and field. Turn it off to embed the dataset of
+`airport-data-js/lite` instead:
+
+```toml
+airport-data = { version = "2", default-features = false, features = ["time"] }
+```
+
+| | `full` (default) | lite |
+|---|---|---|
+| Airports | 18,765 | 10,238, only those with an IATA code |
+| URL fields and `get_airport_links` | yes | empty |
+| Coordinates | as in the source | 4 decimals (about 11 m) |
+| Embedded data | 1.2 MB | 0.5 MB |
+
+The API is the same. Cargo combines features, so if any crate in your build uses `full`, all of
+them get the full dataset.
 
 ## Quick Start
 
@@ -95,7 +114,7 @@ db.get_airports_by_city_code("NYC").unwrap();  // JFK, EWR, LGA, ...
 
 ### Local Time (feature `time`, on by default)
 
-DST-aware helpers built on `chrono-tz`. Disable with `default-features = false` if you don't need them.
+DST-aware helpers built on `chrono-tz`. If you don't need them, use `default-features = false, features = ["full"]`.
 
 ```rust
 use airport_data::AirportData;
@@ -244,7 +263,7 @@ use and similar, and a dispatcher that runs the calls a model makes. The names a
 airport-data-js.
 
 ```toml
-airport-data = { version = "1", features = ["tools"] }
+airport-data = { version = "2", features = ["tools"] }
 ```
 
 ```rust

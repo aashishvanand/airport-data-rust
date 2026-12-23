@@ -22,10 +22,12 @@ Invalid input is now an error where it used to give an empty or default result, 
 - `get_largest_airports_by_continent` takes a `SortBy` instead of a string, accepts limits from 1 to 1000, and returns `Result<Vec<&'static Airport>>` instead of `Vec<Airport>`. `"runway".parse::<SortBy>()` converts a string.
 - `NearbyAirport::airport` is a `&'static Airport` instead of a copy; call `.clone()` on it if you need an owned `Airport` ([#16](https://github.com/aashishvanand/airport-data-rust/issues/16)).
 - `AirportFilter` has new fields. Struct literals that list every field need `..Default::default()`.
+- **`default-features = false` now embeds the lite dataset**. To turn off only the `time` helpers, use `default-features = false, features = ["full"]` ([#16](https://github.com/aashishvanand/airport-data-rust/issues/16)).
 - `AirportError` is `#[non_exhaustive]`: a `match` on it needs a `_` arm ([#17](https://github.com/aashishvanand/airport-data-rust/issues/17)).
 
 ### 🆕 New Features
 
+- **Lite dataset**: without the new default feature `full`, the crate embeds the dataset of airport-data-js/lite: the 10,238 airports with an IATA code, no URL fields, and coordinates rounded to 4 decimals. The embedded data is 0.5 MB instead of 1.2 MB, and the first load takes about half the time and memory ([#16](https://github.com/aashishvanand/airport-data-rust/issues/16)).
 - **LLM tools** (feature `tools`, off by default): `airport_tools()` returns the JSON Schema tool definitions of airport-data-js for the functions this library has, and `execute_tool(name, args)` checks the arguments against the schema and runs the call ([#15](https://github.com/aashishvanand/airport-data-rust/issues/15)).
 - **More filters**: `AirportFilter` also takes `iata`, `icao`, `airport`, `timezone` (retired spellings included), `elevation_ft`, `runway_length` and the URL fields.
 - `DEFAULT_NEARBY_RADIUS_KM`, the 100 km that airport-data-js searches by default.
