@@ -84,10 +84,14 @@ jobs:
         include:
           - name: default features
             args: ""
-          - name: no default features
-            args: "--no-default-features"
+          - name: full dataset only
+            args: "--no-default-features --features full"
           - name: tools without time
-            args: "--no-default-features --features tools"
+            args: "--no-default-features --features full,tools"
+          - name: lite dataset
+            args: "--no-default-features"
+          - name: lite dataset with time and tools
+            args: "--no-default-features --features time,tools"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

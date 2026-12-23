@@ -47,6 +47,7 @@ fn normalizes_like_js() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn search_ranking_matches_js() {
     let cases: &[(&str, &[&str])] = &[
         ("New York", &["JFK", "EWR", "LGA", "JRE", "NBP", "NES"]),
@@ -158,6 +159,7 @@ fn search_options() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn autocomplete_uses_ranking() {
     let db = AirportData::new();
     assert_eq!(
@@ -176,6 +178,7 @@ fn autocomplete_uses_ranking() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn airports_by_city() {
     let db = AirportData::new();
     let top6 = |city: &str| -> Vec<String> {
@@ -218,6 +221,7 @@ fn search_by_name_is_accent_insensitive() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn nearby_and_type_limits() {
     let db = AirportData::new();
     assert_eq!(
@@ -251,6 +255,7 @@ fn nearby_and_type_limits() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn new_fields_filters_and_codes() {
     let db = AirportData::new();
     assert_eq!(db.get_airport_count(None), 18765);

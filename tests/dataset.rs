@@ -22,6 +22,10 @@ fn is_code(s: &str, len: usize, digits: bool) -> bool {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "full"),
+    ignore = "rounded coordinates of close airports can be equal"
+)]
 fn codes_and_positions_are_unique() {
     let db = AirportData::new();
     let mut seen: HashMap<(&str, String), &Airport> = HashMap::new();

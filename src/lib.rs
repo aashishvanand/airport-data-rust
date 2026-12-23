@@ -20,6 +20,14 @@
 //! let airport = db.get_airport_by_icao("WSSS").unwrap();
 //! assert_eq!(airport.country_code, "SG");
 //! ```
+//!
+//! ## Features
+//!
+//! - `full` (default): every airport and every field. Without it the crate embeds a smaller
+//!   lite dataset: only airports with an IATA code, no URLs, and coordinates rounded to
+//!   4 decimals (about 11 m).
+//! - `time` (default): local time helpers that account for daylight saving time.
+//! - `tools`: tool definitions and a dispatcher for LLM function calling.
 
 use flate2::read::GzDecoder;
 use once_cell::sync::Lazy;
@@ -813,7 +821,7 @@ impl AirportData {
 
     /// Gets external links for an airport.
     ///
-    /// Accepts either IATA or ICAO code.
+    /// Accepts either IATA or ICAO code. Every link is `None` without the `full` feature.
     pub fn get_airport_links(&self, code: &str) -> Result<AirportLinks> {
         let airport = self.resolve_airport(code)?;
         Ok(AirportLinks {
@@ -1335,6 +1343,7 @@ mod tests {
     // getAirportLinks
     // ===================================================================
     #[test]
+    #[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
     fn test_get_airport_links_lhr() {
         let d = db();
         let links = d.get_airport_links("LHR").unwrap();
@@ -1347,6 +1356,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
     fn test_get_airport_links_hnd() {
         let d = db();
         let links = d.get_airport_links("HND").unwrap();
