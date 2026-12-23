@@ -30,20 +30,25 @@ fn malformed_codes_are_invalid_not_a_match() {
     ));
     assert_eq!(db.get_airport_by_iata(" lhr ").unwrap().icao, "EGLL");
     assert_eq!(db.get_airports_by_icao(" egll ")[0].iata, "LHR");
-    assert_eq!(db.get_multiple_airports(&["", " "]), [None, None]);
+    assert_eq!(db.get_multiple_airports(&["", " "]).unwrap(), [None, None]);
     // Functions taking either code still find the one IATA code with a digit.
     assert!(db.get_airport_links("yr6").is_ok());
 }
 
 #[test]
-fn blank_groups_match_nothing() {
+fn blank_names_and_groups() {
     let db = AirportData::new();
     for blank in ["", "  "] {
-        assert!(db.get_airports_by_timezone(blank).is_empty());
+        invalid(db.get_airports_by_timezone(blank));
+        invalid(db.get_airports_by_type(blank));
         assert!(db.get_airports_by_country_code(blank).is_empty());
         assert!(db.get_airports_by_continent(blank).is_empty());
-        assert!(db.get_airports_by_type(blank).is_empty());
     }
+    assert!(db.get_airports_by_timezone("Mars/Base").unwrap().is_empty());
+    invalid(db.get_airports_by_type_with_limit("heliport", 0));
+    let mixed_case = db.get_airports_by_type(" Heliport ").unwrap();
+    assert_eq!(mixed_case, db.get_airports_by_type("heliport").unwrap());
+    assert!(!mixed_case.is_empty());
 }
 
 #[test]
@@ -57,10 +62,12 @@ fn coordinates_are_checked() {
         (0.0, -180.1),
     ] {
         invalid(db.find_nearest_airport(lat, lon, None));
-        assert!(db.find_nearby_airports(lat, lon, 20_000.0).is_empty());
+        invalid(db.find_nearby_airports(lat, lon, 20_000.0));
     }
-    assert!(db.find_nearby_airports(51.5, -0.1, f64::NAN).is_empty());
-    assert!(db.find_nearby_airports(51.5, -0.1, -1.0).is_empty());
+    for radius in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
+        invalid(db.find_nearby_airports(51.5, -0.1, radius));
+    }
+    invalid(db.find_nearby_airports_with_limit(51.5, -0.1, 50.0, 0));
     let nearest = db.find_nearest_airport(51.0, -1.0, None).unwrap();
     assert_eq!(nearest.distance, (nearest.distance * 100.0).round() / 100.0);
 }
@@ -77,21 +84,172 @@ fn size_caps() {
         .is_empty());
     invalid(db.calculate_distance_matrix(&["SIN"; 101]));
     assert!(db.calculate_distance_matrix(&["SIN"; 100]).is_ok());
+    invalid(db.get_multiple_airports(&["SIN"; 501]));
+    assert_eq!(db.get_multiple_airports(&["SIN"; 500]).unwrap().len(), 500);
 }
 
 #[test]
 fn largest_airports() {
     let db = AirportData::new();
-    invalid(db.largest_airports_by_continent("AS", 0, SortBy::Runway));
-    invalid(db.largest_airports_by_continent("AS", 1001, SortBy::Runway));
+    invalid(db.get_largest_airports_by_continent("AS", 0, SortBy::Runway));
+    invalid(db.get_largest_airports_by_continent("AS", 1001, SortBy::Runway));
     invalid("width".parse::<SortBy>());
     for (name, sort_by) in [("runway", SortBy::Runway), ("elevation", SortBy::Elevation)] {
         assert_eq!(name.parse(), Ok(sort_by));
-        let refs = db.largest_airports_by_continent("as", 20, sort_by).unwrap();
-        let owned = db.get_largest_airports_by_continent("AS", 20, name);
-        assert_eq!(refs.len(), 20);
-        assert!(refs.into_iter().eq(owned.iter()));
+        let top = db
+            .get_largest_airports_by_continent("as", 20, sort_by)
+            .unwrap();
+        assert_eq!(top.len(), 20);
+        let size = |a: &airport_data::Airport| match sort_by {
+            SortBy::Runway => a.runway_length,
+            SortBy::Elevation => a.elevation_ft,
+        };
+        assert!(top.windows(2).all(|w| size(w[0]) >= size(w[1])));
+        let largest = db
+            .get_airports_by_continent("AS")
+            .into_iter()
+            .map(size)
+            .max();
+        assert_eq!(Some(size(top[0])), largest);
     }
+}
+
+#[test]
+fn every_filter_field() {
+    let db = AirportData::new();
+    let lhr = db.get_airport_by_iata("LHR").unwrap();
+    let base = AirportFilter::default;
+    let text = |s: &str| Some(s.to_string());
+    // Each of these finds Heathrow; the ones marked true find nothing else.
+    for (filter, only) in [
+        (
+            AirportFilter {
+                iata: text(" lhr "),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                icao: text("egll"),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                airport: text(&lhr.airport),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                wikipedia: text(&lhr.wikipedia),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                website: text(&lhr.website),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                flightradar24_url: text(&lhr.flightradar24_url),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                radarbox_url: text(&lhr.radarbox_url),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                flightaware_url: text(&lhr.flightaware_url),
+                ..base()
+            },
+            true,
+        ),
+        (
+            AirportFilter {
+                timezone: text("Europe/London"),
+                ..base()
+            },
+            false,
+        ),
+        (
+            AirportFilter {
+                elevation_ft: lhr.elevation_ft,
+                ..base()
+            },
+            false,
+        ),
+        (
+            AirportFilter {
+                runway_length: lhr.runway_length,
+                ..base()
+            },
+            false,
+        ),
+    ] {
+        let found = db.find_airports(&filter);
+        assert!(found.contains(&lhr), "{filter:?}");
+        assert_eq!(found.len() == 1, only, "{filter:?}");
+        assert!(found.len() < 2000, "{filter:?}");
+        assert_eq!(db.get_airport_count(Some(&filter)), found.len());
+        // Heathrow matches, so it is the nearest match to itself.
+        let nearest = db
+            .find_nearest_airport(lhr.latitude, lhr.longitude, Some(&filter))
+            .unwrap();
+        assert_eq!(nearest.airport, lhr);
+    }
+    for blank in ["", " "] {
+        for filter in [
+            AirportFilter {
+                iata: text(blank),
+                ..base()
+            },
+            AirportFilter {
+                icao: text(blank),
+                ..base()
+            },
+            AirportFilter {
+                timezone: text(blank),
+                ..base()
+            },
+        ] {
+            assert!(db.find_airports(&filter).is_empty(), "{filter:?}");
+        }
+    }
+    // A retired spelling finds the airports under the current name.
+    let kyiv = |tz| AirportFilter {
+        timezone: text(tz),
+        ..base()
+    };
+    let found = db.find_airports(&kyiv("Europe/Kiev"));
+    assert!(!found.is_empty());
+    assert_eq!(found, db.find_airports(&kyiv("Europe/Kyiv")));
+    assert_eq!(found, db.get_airports_by_timezone("Europe/Kyiv").unwrap());
+}
+
+#[test]
+fn results_outlive_the_handle() {
+    fn nearest() -> &'static airport_data::Airport {
+        let db = AirportData::new();
+        db.find_nearest_airport(51.47, -0.45, None).unwrap().airport
+    }
+    fn by_code() -> &'static airport_data::Airport {
+        AirportData::new().get_airport_by_iata("LHR").unwrap()
+    }
+    assert_eq!(nearest(), by_code());
 }
 
 /// Independent great-circle distance, to compare the latitude index with a full scan.
@@ -143,7 +301,7 @@ fn geo_queries_match_a_full_scan() {
                 .iter()
                 .filter(|a| far(a) <= radius)
                 .count();
-            let nearby = db.find_nearby_airports(lat, lon, radius);
+            let nearby = db.find_nearby_airports(lat, lon, radius).unwrap();
             assert_eq!(nearby.len(), expected, "{lat},{lon} within {radius}");
             assert!(nearby.windows(2).all(|w| w[0].distance <= w[1].distance));
         }

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 type Refs = Vec<&'static Airport>;
 
 /// Airports grouped by one key, each group in dataset order. Codes are stored
-/// uppercase, so callers uppercase the code they look up.
+/// uppercase and airport types lowercase, so callers convert what they look up.
 pub(crate) struct Groups(HashMap<String, Refs>);
 
 impl Groups {
@@ -38,6 +38,8 @@ pub(crate) static BY_COUNTRY: Lazy<Groups> =
     Lazy::new(|| Groups::new(|a| a.country_code.to_uppercase()));
 pub(crate) static BY_CONTINENT: Lazy<Groups> =
     Lazy::new(|| Groups::new(|a| a.continent.to_uppercase()));
+pub(crate) static BY_TYPE: Lazy<Groups> =
+    Lazy::new(|| Groups::new(|a| a.airport_type.to_lowercase()));
 pub(crate) static BY_TIMEZONE: Lazy<Groups> =
     Lazy::new(|| Groups::new(|a| tz_key(&a.timezone).to_string()));
 

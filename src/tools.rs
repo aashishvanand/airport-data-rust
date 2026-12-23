@@ -4,8 +4,8 @@
 //! to the functions this library has.
 
 use crate::{
-    index, invalid, matches_filter, tz_key, Airport, AirportData, AirportError, AirportFilter,
-    Result, SearchOptions, AIRPORTS,
+    invalid, Airport, AirportData, AirportFilter, NearbyAirport, Result, SearchOptions,
+    DEFAULT_NEARBY_RADIUS_KM,
 };
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -275,23 +275,17 @@ impl Args<'_> {
     fn list(&self, key: &str) -> Vec<&str> {
         strings(&self.0[key])
     }
-    /// The filters shared by several tools. `time` is not part of [`AirportFilter`].
-    fn filter(&self) -> impl Fn(&Airport) -> bool {
-        let timezone = self.text("time");
-        let filter = AirportFilter {
+    /// The filters shared by several tools.
+    fn filter(&self) -> AirportFilter {
+        AirportFilter {
             country_code: self.text("country_code"),
             continent: self.text("continent"),
             airport_type: self.text("type"),
             has_scheduled_service: self.flag("has_scheduled_service"),
             min_runway_ft: self.number("min_runway_ft").map(|n| n.ceil() as i64),
             city_code: self.text("city_code"),
+            timezone: self.text("time"),
             ..Default::default()
-        };
-        move |a| {
-            matches_filter(a, &filter)
-                && timezone
-                    .as_deref()
-                    .is_none_or(|tz| tz_key(&a.timezone) == tz_key(tz))
         }
     }
     #[cfg(feature = "time")]
@@ -325,8 +319,8 @@ fn airport_with(airport: &Airport, extra: Value) -> Result<Value> {
     Ok(fields)
 }
 
-fn with_distance(airport: &Airport, distance: f64) -> Result<Value> {
-    airport_with(airport, json!({ "distance": distance }))
+fn with_distance(nearby: &NearbyAirport) -> Result<Value> {
+    airport_with(nearby.airport, json!({ "distance": nearby.distance }))
 }
 
 fn dispatch(name: &str, args: &Args) -> Result<Value> {
@@ -345,16 +339,16 @@ fn dispatch(name: &str, args: &Args) -> Result<Value> {
             .find_nearby_airports_with_limit(
                 args.number("lat").unwrap_or(f64::NAN),
                 args.number("lon").unwrap_or(f64::NAN),
-                args.number("radiusKm").unwrap_or(100.0),
+                args.number("radiusKm").unwrap_or(DEFAULT_NEARBY_RADIUS_KM),
                 args.count("limit").unwrap_or(usize::MAX),
-            )
+            )?
             .iter()
-            .map(|n| with_distance(&n.airport, n.distance))
+            .map(with_distance)
             .collect(),
         "getAirportsByType" => to_json(&db.get_airports_by_type_with_limit(
             args.str("type"),
             args.count("limit").unwrap_or(usize::MAX),
-        )),
+        )?),
         "getAutocompleteSuggestions" => {
             to_json(&db.get_autocomplete_suggestions(args.str("query")))
         }
@@ -362,17 +356,8 @@ fn dispatch(name: &str, args: &Args) -> Result<Value> {
             to_json(&db.calculate_distance(args.str("code1"), args.str("code2"))?)
         }
         "getAirportLinks" => to_json(&db.get_airport_links(args.str("code"))?),
-        "getAirportsByTimezone" => {
-            let timezone = args.str("timezone");
-            if timezone.trim().is_empty() {
-                return Err(invalid("Timezone cannot be empty"));
-            }
-            to_json(&db.get_airports_by_timezone(timezone))
-        }
-        "findAirports" => {
-            let matches = args.filter();
-            to_json(&AIRPORTS.iter().filter(|a| matches(a)).collect::<Vec<_>>())
-        }
+        "getAirportsByTimezone" => to_json(&db.get_airports_by_timezone(args.str("timezone"))?),
+        "findAirports" => to_json(&db.find_airports(&args.filter())),
         "getAirportStatsByCountry" => {
             to_json(&db.get_airport_stats_by_country(args.str("countryCode"))?)
         }
@@ -380,32 +365,23 @@ fn dispatch(name: &str, args: &Args) -> Result<Value> {
             to_json(&db.get_airport_stats_by_continent(args.str("continentCode"))?)
         }
         "getLargestAirportsByContinent" => to_json(
-            &db.largest_airports_by_continent(
+            &db.get_largest_airports_by_continent(
                 args.str("continentCode"),
                 args.count("limit").unwrap_or(10),
                 args.text("sortBy")
                     .map_or(Ok(Default::default()), |s| s.parse())?,
             )?,
         ),
-        "getMultipleAirports" => to_json(&db.get_multiple_airports(&args.list("codes"))),
+        "getMultipleAirports" => to_json(&db.get_multiple_airports(&args.list("codes"))?),
         "calculateDistanceMatrix" => to_json(&db.calculate_distance_matrix(&args.list("codes"))?),
-        "findNearestAirport" => {
-            // The schema has already checked the coordinates.
-            let (lat, lon) = (args.number("lat"), args.number("lon"));
-            let (distance, airport) = lat
-                .zip(lon)
-                .and_then(|(lat, lon)| index::nearest(lat, lon, args.filter()))
-                .ok_or_else(|| {
-                    AirportError::NotFound("No airport found matching the criteria".to_string())
-                })?;
-            with_distance(airport, (distance * 100.0).round() / 100.0)
-        }
+        "findNearestAirport" => with_distance(&db.find_nearest_airport(
+            args.number("lat").unwrap_or(f64::NAN),
+            args.number("lon").unwrap_or(f64::NAN),
+            Some(&args.filter()),
+        )?),
         "validateIataCode" => Ok(db.validate_iata_code(args.str("code")).into()),
         "validateIcaoCode" => Ok(db.validate_icao_code(args.str("code")).into()),
-        "getAirportCount" => {
-            let matches = args.filter();
-            Ok(AIRPORTS.iter().filter(|a| matches(a)).count().into())
-        }
+        "getAirportCount" => Ok(db.get_airport_count(Some(&args.filter())).into()),
         "isAirportOperational" => Ok(db.is_airport_operational(args.str("code"))?.into()),
         "search" => {
             let options = SearchOptions {

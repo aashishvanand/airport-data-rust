@@ -20,6 +20,9 @@ fn lookups(c: &mut Criterion) {
     c.bench_function("get_airports_by_country_code", |b| {
         b.iter(|| db.get_airports_by_country_code(black_box("SG")))
     });
+    c.bench_function("get_airports_by_type", |b| {
+        b.iter(|| db.get_airports_by_type(black_box("seaplane_base")))
+    });
     c.bench_function("find_nearby_airports 100 km", |b| {
         b.iter(|| db.find_nearby_airports(black_box(51.47), black_box(-0.45), 100.0))
     });
