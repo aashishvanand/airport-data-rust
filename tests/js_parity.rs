@@ -1,4 +1,4 @@
-//! Expected values come from airport-data-js 4.1.1 on the same dataset.
+//! Expected values come from airport-data-js 4.2.0 on the same dataset.
 
 use airport_data::{normalize_text, AirportData, AirportFilter, MatchType, SearchOptions};
 
@@ -54,7 +54,7 @@ fn search_ranking_matches_js() {
         ("LON", &["LHR", "LGW", "STN", "LTN", "LCY", "SEN"]),
         ("heathrow", &["LHR"]),
         ("frankfrut", &["FRA", "HHN", "KFKR", "FFT", "QEF", "K6B4"]),
-        ("paris", &["ORY", "CDG", "BVA", "XCR", "JDP", "JPU"]),
+        ("paris", &["CDG", "ORY", "BVA", "XCR", "JDP", "JPU"]),
         ("zurich", &["ZRH", "LSMD"]),
         ("Bombay", &["BOM", "HLBU"]),
         ("lhr", &["LHR"]),
@@ -73,7 +73,7 @@ fn search_ranking_matches_js() {
 
     let db = AirportData::new();
     let ny = db.search("New York", &SearchOptions::default()).unwrap();
-    assert_eq!(ny[0].score, 8129.57);
+    assert_eq!(ny[0].score, 8129.51);
     assert_eq!(ny[0].match_type, MatchType::City);
     assert_eq!(ny[1].match_type, MatchType::CityCode);
     assert_eq!(
@@ -94,7 +94,7 @@ fn search_options() {
         limit: 3,
         ..Default::default()
     };
-    assert_eq!(search("paris", &sched), ["ORY", "CDG", "BVA"]);
+    assert_eq!(search("paris", &sched), ["CDG", "ORY", "BVA"]);
     let gb = SearchOptions {
         country_code: Some("gb".into()),
         types: vec!["large_airport".into()],
@@ -188,7 +188,7 @@ fn airports_by_city() {
     assert_eq!(top6("sao paulo"), ["GRU", "CGH", "RTE"]);
     assert_eq!(top6("Bombay"), ["BOM"]);
     assert_eq!(top6("New York"), ["JFK", "LGA", "TSS", "JRA", "NYS", "JRB"]);
-    assert_eq!(top6("Paris"), ["ORY", "CDG", "KPRG", "LBG", "PRX", "PHT"]);
+    assert_eq!(top6("Paris"), ["CDG", "ORY", "KPRG", "LBG", "PRX", "PHT"]);
     assert!(top6("Nowhere").is_empty());
     assert_eq!(db.get_airports_by_city("London").unwrap().len(), 10);
     assert!(db.get_airports_by_city(" - ").is_err());
@@ -258,7 +258,7 @@ fn nearby_and_type_limits() {
 #[cfg_attr(not(feature = "full"), ignore = "needs the full dataset")]
 fn new_fields_filters_and_codes() {
     let db = AirportData::new();
-    assert_eq!(db.get_airport_count(None), 18765);
+    assert_eq!(db.get_airport_count(None), 18766);
     let faa = db.find_airports(&AirportFilter {
         faa_code: Some("80f".into()),
         ..Default::default()
@@ -377,9 +377,9 @@ fn time_helpers() {
 fn search_matches_multi_word_typos() {
     let db = AirportData::new();
     for (query, want, score) in [
-        ("John F Kenedy", "JFK", 929.57),
-        ("Charles de Gaule", "CDG", 926.81),
-        ("Kenedy Internatonal", "JFK", 729.57),
+        ("John F Kenedy", "JFK", 929.51),
+        ("Charles de Gaule", "CDG", 928.83),
+        ("Kenedy Internatonal", "JFK", 729.51),
         ("heathrow airprt", "LHR", 927.8),
     ] {
         let results = db.search(query, &SearchOptions::default()).unwrap();

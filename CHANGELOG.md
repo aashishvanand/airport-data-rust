@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-js/blob/main/CHANGELOG.md), which this library ports.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-24
 
-The next release must be 2.0.0: it contains breaking changes.
+Syncs the dataset with airport-data-js 4.2.0, checks input like it, and adds a lite dataset and LLM tools.
 
 ### ⚠️ Breaking Changes
 
@@ -27,7 +27,7 @@ Invalid input is now an error where it used to give an empty or default result, 
 
 ### 🆕 New Features
 
-- **Lite dataset**: without the new default feature `full`, the crate embeds the dataset of airport-data-js/lite: the 10,238 airports with an IATA code, no URL fields, and coordinates rounded to 4 decimals. The embedded data is 0.5 MB instead of 1.2 MB, and the first load takes about half the time and memory ([#16](https://github.com/aashishvanand/airport-data-rust/issues/16)).
+- **Lite dataset**: without the new default feature `full`, the crate embeds the dataset of airport-data-js/lite: the 10,239 airports with an IATA code, no URL fields, and coordinates rounded to 4 decimals. The embedded data is 0.5 MB instead of 1.2 MB, and the first load takes about half the time and memory ([#16](https://github.com/aashishvanand/airport-data-rust/issues/16)).
 - **LLM tools** (feature `tools`, off by default): `airport_tools()` returns the JSON Schema tool definitions of airport-data-js for the functions this library has, and `execute_tool(name, args)` checks the arguments against the schema and runs the call ([#15](https://github.com/aashishvanand/airport-data-rust/issues/15)).
 - **More filters**: `AirportFilter` also takes `iata`, `icao`, `airport`, `timezone` (retired spellings included), `elevation_ft`, `runway_length` and the URL fields.
 - `DEFAULT_NEARBY_RADIUS_KM`, the 100 km that airport-data-js searches by default.
@@ -46,6 +46,15 @@ Invalid input is now an error where it used to give an empty or default result, 
 
 - **Empty and malformed codes no longer match**: `get_airport_by_iata("")` and `get_airport_by_icao("")` returned the first airport without a code, and `get_airports_by_iata("")` all 8,527 of them. The single lookups now return `AirportError::InvalidInput` and the others an empty `Vec` ([#13](https://github.com/aashishvanand/airport-data-rust/issues/13)).
 - **`find_nearest_airport` rejects NaN and out-of-range coordinates** instead of returning an arbitrary airport.
+
+### 🗃️ Data
+
+Synced from airport-data-js 4.2.0 (18,766 airports).
+
+- **Runway lengths corrected** ([airport-data-js#294](https://github.com/aashishvanand/airport-data-js/issues/294)): 3,340 corrected, about 3,900 filled in and 6 impossible values cleared. Some were in meters or cut short: Istanbul IST had 4,100 ft and is 13,451 ft. Results that use runway length change: `min_runway_ft` filters, `get_largest_airports_by_continent`, average runway lengths, and the order of some `search` and autocomplete results. For example, `search("Paris")` now starts with CDG instead of ORY.
+- **Added Zaozhuang Yiyun Airport** (`ZZH`/`ZSZF`), and updated 11 city names and 10 elevations.
+- **Cleared foreign ICAO codes** from 13 Dutch rail and bus stations, such as `QYM` Amersfoort Centraal, with the elevations and tracker links that came from them.
+- Bishkek (BSZ) has a city code again.
 
 ### 🚀 Performance
 

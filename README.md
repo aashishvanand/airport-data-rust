@@ -32,7 +32,7 @@ airport-data = { version = "2", default-features = false, features = ["time"] }
 
 | | `full` (default) | lite |
 |---|---|---|
-| Airports | 18,765 | 10,238, only those with an IATA code |
+| Airports | 18,766 | 10,239, only those with an IATA code |
 | URL fields and `get_airport_links` | yes | empty |
 | Coordinates | as in the source | 4 decimals (about 11 m) |
 | Embedded data | 1.2 MB | 0.5 MB |
