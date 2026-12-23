@@ -19,6 +19,8 @@ Add this to your `Cargo.toml`:
 airport-data = "1"
 ```
 
+Requires Rust 1.82 or later.
+
 ## Quick Start
 
 ```rust
@@ -109,7 +111,16 @@ let local = db.get_local_time("LHR", at).unwrap();
 
 db.format_airport_time("NRT", at, "").unwrap();         // "Jul 1, 2026, 9:00 PM"
 db.format_airport_time("NRT", at, "%H:%M %Z").unwrap(); // "21:00 JST"
+
+// The same for the current moment
+db.get_utc_offset_now("JFK").unwrap();
+db.get_local_time_now("LHR").unwrap();
+db.format_airport_time_now("NRT", "%H:%M").unwrap();
 ```
+
+`format_airport_time` takes a [`strftime` pattern](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)
+and always writes English month and day names. This differs from airport-data-js, which takes a
+locale and `Intl.DateTimeFormat` options.
 
 ### Geographic Queries
 
@@ -127,7 +138,11 @@ let distance = db.calculate_distance("SIN", "KUL").unwrap();
 
 // Find the nearest airport to coordinates
 let nearest = db.find_nearest_airport(51.4700, -0.4543, None).unwrap();
+println!("{} is {} km away", nearest.airport.airport, nearest.distance);
 ```
+
+`find_nearest_airport` returns an error for NaN or out-of-range coordinates. The nearby lookups
+return an empty `Vec` for them.
 
 ### Filtering
 
@@ -141,6 +156,7 @@ let sg_airports = db.get_airports_by_country_code("SG");
 let asia_airports = db.get_airports_by_continent("AS");
 let large = db.get_airports_by_type("large_airport");
 let first5 = db.get_airports_by_type_with_limit("large_airport", 5);
+let london_time = db.get_airports_by_timezone("Europe/London");
 
 // Advanced filtering
 let filter = AirportFilter {
@@ -157,6 +173,31 @@ let nyc = db.find_airports(&AirportFilter {
     city_code: Some("NYC".to_string()),
     ..Default::default()
 });
+```
+
+`AirportFilter` can gain fields in minor releases, so always end it with `..Default::default()`.
+
+### Links, Largest Airports and Bulk Lookups
+
+```rust
+use airport_data::{AirportData, SortBy};
+
+let db = AirportData::new();
+
+// External links (None when unknown)
+let links = db.get_airport_links("SIN").unwrap();
+println!("{:?} {:?}", links.website, links.wikipedia);
+
+// Longest runways or highest elevations on a continent (limit 1-1000)
+let longest = db.largest_airports_by_continent("AS", 5, SortBy::Runway).unwrap();
+let highest = db.largest_airports_by_continent("SA", 5, SortBy::Elevation).unwrap();
+
+// Several airports at once, by IATA or ICAO code; None for unknown codes
+let airports = db.get_multiple_airports(&["SIN", "EGLL", "ZZZ"]);
+assert!(airports[2].is_none());
+
+// Whether an airport has scheduled commercial service
+assert!(db.is_airport_operational("SIN").unwrap());
 ```
 
 ### Statistics
@@ -197,6 +238,33 @@ assert!(!db.validate_iata_code("ZZZ"));
 assert!(db.validate_icao_code("WSSS"));
 ```
 
+### LLM Tools (feature `tools`)
+
+JSON Schema definitions of the library's functions, for OpenAI function calling, Anthropic tool
+use and similar, and a dispatcher that runs the calls a model makes. The names and schemas match
+airport-data-js.
+
+```toml
+airport-data = { version = "1", features = ["tools"] }
+```
+
+```rust
+use airport_data::{airport_tools, execute_tool};
+use serde_json::json;
+
+// Anthropic calls the schema `input_schema`; OpenAI calls it `parameters`
+let tools: Vec<_> = airport_tools()
+    .iter()
+    .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.parameters }))
+    .collect();
+
+// Run a call from the model. The arguments are checked against the schema first.
+let results = execute_tool("search", &json!({ "query": "New York", "limit": 3 })).unwrap();
+```
+
+Unknown tools and invalid arguments, including ones the schema does not declare, return
+`AirportError::InvalidInput`.
+
 ## Airport Data Fields
 
 Each `Airport` struct contains:
@@ -212,7 +280,7 @@ Each `Airport` struct contains:
 | `latitude` | `f64` | Latitude |
 | `longitude` | `f64` | Longitude |
 | `timezone` | `String` | IANA timezone (e.g. "Asia/Singapore") |
-| `utc` | `Option<f64>` | UTC offset (July snapshot, ignores DST: use `get_utc_offset`) |
+| `utc` | `Option<f64>` | UTC offset (deprecated: July snapshot, ignores DST; use `get_utc_offset`) |
 | `country_code` | `String` | 2-letter country code |
 | `continent` | `String` | 2-letter continent code |
 | `elevation_ft` | `Option<i64>` | Elevation in feet |
@@ -227,7 +295,7 @@ Each `Airport` struct contains:
 
 ## How It Works
 
-The airport dataset (`airports.json`) is gzip-compressed at build time and embedded into the binary via `include_bytes!`. On first access, the data is decompressed and deserialized into memory, then cached for the lifetime of the process. The `AirportData` struct is zero-cost to construct.
+The airport dataset (`airports.json`) is gzip-compressed at build time and embedded into the binary via `include_bytes!`. On first access, the data is decompressed and deserialized into memory, then cached for the lifetime of the process. Code, country, continent and timezone lookups use hash indexes, and geographic queries a latitude index, each built the first time it is needed. The `AirportData` struct is zero-cost to construct.
 
 ## Contributing
 
