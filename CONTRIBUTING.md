@@ -20,14 +20,29 @@ cargo build
 ### Running Tests
 
 ```bash
-cargo test
+cargo test --all-features
+cargo test --no-default-features
 ```
 
 ### Running Lints
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+### Benchmarks
+
+```bash
+cargo bench
+```
+
+### Updating the LLM tool definitions
+
+`data/tools.json` is generated from airport-data-js (needs Node 22.18 or later):
+
+```bash
+node scripts/update_tools.mjs ../airport-data-js/src/tools.ts
 ```
 
 ## Development Workflow
@@ -104,7 +119,8 @@ Publishing is handled automatically via CI/CD. Only maintainers can publish.
    ```
 4. The push to `release` triggers:
    - CI checks (fmt, clippy, tests on Linux/macOS/Windows)
-   - Auto-publish to [crates.io](https://crates.io/crates/airport-data)
+   - Auto-publish to [crates.io](https://crates.io/crates/airport-data), unless that version is already there
+   - A `vX.Y.Z` tag and GitHub Release with that version's `CHANGELOG.md` section
 5. Switch back to `main`:
    ```bash
    git checkout main
