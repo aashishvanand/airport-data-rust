@@ -28,21 +28,35 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::io::Read;
 
+mod index;
 mod search;
 #[cfg(feature = "time")]
 mod time;
+#[cfg(feature = "tools")]
+mod tools;
 mod tz_data;
 
 pub use search::{normalize_text, MatchType, SearchOptions, SearchResult};
 #[cfg(feature = "time")]
 pub use time::{AirportLocalTime, DEFAULT_TIME_FORMAT};
+#[cfg(feature = "tools")]
+pub use tools::{airport_tools, execute_tool, ToolDefinition};
+
+// Runs the README examples as tests.
+#[cfg(all(doctest, feature = "time", feature = "tools"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 // Embed the compressed data at compile time
 static COMPRESSED_DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/airports.json.gz"));
 
 static AIRPORTS: Lazy<Vec<Airport>> = Lazy::new(|| {
     let mut decoder = GzDecoder::new(COMPRESSED_DATA);
-    let mut json_str = String::new();
+    // The gzip trailer holds the uncompressed size; reserving it avoids regrowing the buffer.
+    let size = COMPRESSED_DATA
+        .last_chunk::<4>()
+        .map_or(0, |b| u32::from_le_bytes(*b) as usize);
+    let mut json_str = String::with_capacity(size);
     decoder
         .read_to_string(&mut json_str)
         .expect("Failed to decompress airport data");
@@ -134,7 +148,7 @@ where
 // ---------------------------------------------------------------------------
 
 /// Represents a single airport with all its associated data.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Airport {
     /// 3-letter IATA code (may be empty for some airports)
     pub iata: String,
@@ -151,6 +165,10 @@ pub struct Airport {
     /// UTC offset (can be fractional, e.g. 5.5 for India; None if unavailable).
     /// This is a July snapshot that ignores daylight saving time; use
     /// `AirportData::get_utc_offset` for the offset at a given moment.
+    #[deprecated(
+        since = "1.2.0",
+        note = "a July snapshot that ignores daylight saving time; use `AirportData::get_utc_offset`"
+    )]
     #[serde(deserialize_with = "deserialize_opt_f64")]
     pub utc: Option<f64>,
     /// 2-letter country code
@@ -276,8 +294,33 @@ pub struct AirportFilter {
     pub faa_code: Option<String>,
 }
 
+/// Ranking for [`AirportData::largest_airports_by_continent`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SortBy {
+    /// Longest runway first.
+    #[default]
+    Runway,
+    /// Highest elevation first.
+    Elevation,
+}
+
+impl std::str::FromStr for SortBy {
+    type Err = AirportError;
+
+    /// Parses "runway" or "elevation", ignoring case and surrounding whitespace.
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "runway" => Ok(SortBy::Runway),
+            "elevation" => Ok(SortBy::Elevation),
+            _ => Err(invalid(
+                "Invalid sort_by value. Must be 'runway' or 'elevation'",
+            )),
+        }
+    }
+}
+
 /// Error types for the library.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AirportError {
     /// No data found for the given code/query.
     NotFound(String),
@@ -297,6 +340,48 @@ impl std::fmt::Display for AirportError {
 impl std::error::Error for AirportError {}
 
 pub type Result<T> = std::result::Result<T, AirportError>;
+
+pub(crate) fn invalid(message: impl Into<String>) -> AirportError {
+    AirportError::InvalidInput(message.into())
+}
+
+// ---------------------------------------------------------------------------
+// Input validation
+// ---------------------------------------------------------------------------
+
+/// Longest text accepted by name and city searches.
+pub(crate) const MAX_QUERY_CHARS: usize = 100;
+/// Most codes accepted by [`AirportData::calculate_distance_matrix`].
+const MAX_MATRIX_CODES: usize = 100;
+
+/// The trimmed, uppercase IATA code, or `None` unless it is 3 letters.
+fn iata_key(code: &str) -> Option<String> {
+    let code = code.trim();
+    (code.len() == 3 && code.bytes().all(|b| b.is_ascii_alphabetic()))
+        .then(|| code.to_ascii_uppercase())
+}
+
+/// The trimmed, uppercase ICAO code, or `None` unless it is 4 letters or digits.
+fn icao_key(code: &str) -> Option<String> {
+    let code = code.trim();
+    (code.len() == 4 && code.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| code.to_ascii_uppercase())
+}
+
+fn check_coordinates(lat: f64, lon: f64) -> Result<()> {
+    // `contains` is false for NaN.
+    if !(-90.0..=90.0).contains(&lat) {
+        return Err(invalid(
+            "Invalid latitude. Must be a finite number between -90 and 90",
+        ));
+    }
+    if !(-180.0..=180.0).contains(&lon) {
+        return Err(invalid(
+            "Invalid longitude. Must be a finite number between -180 and 180",
+        ));
+    }
+    Ok(())
+}
 
 // ---------------------------------------------------------------------------
 // Haversine distance
@@ -335,6 +420,19 @@ fn type_matches(airport_type: &str, filter_type: &str) -> bool {
     } else {
         airport_type.eq_ignore_ascii_case(&filter_lower)
     }
+}
+
+fn largest(continent_code: &str, limit: usize, sort_by: SortBy) -> Vec<&'static Airport> {
+    let code = continent_code.trim().to_uppercase();
+    let mut airports = index::BY_CONTINENT.get(&code).to_vec();
+    airports.sort_by_key(|a| {
+        std::cmp::Reverse(match sort_by {
+            SortBy::Runway => a.runway_length.unwrap_or(0),
+            SortBy::Elevation => a.elevation_ft.unwrap_or(0),
+        })
+    });
+    airports.truncate(limit);
+    airports
 }
 
 /// Helper to apply AirportFilter to an airport.
@@ -421,7 +519,8 @@ impl AirportData {
 
     /// Finds an airport by its 3-letter IATA code.
     ///
-    /// Returns the first matching airport, or an error if not found.
+    /// Returns [`AirportError::InvalidInput`] unless the trimmed code is 3 letters, and
+    /// [`AirportError::NotFound`] when no airport has it.
     ///
     /// # Example
     /// ```
@@ -431,52 +530,49 @@ impl AirportData {
     /// assert!(airport.airport.contains("Heathrow"));
     /// ```
     pub fn get_airport_by_iata(&self, iata_code: &str) -> Result<&Airport> {
-        let code = iata_code.trim().to_uppercase();
-        AIRPORTS
-            .iter()
-            .find(|a| a.iata.eq_ignore_ascii_case(&code))
-            .ok_or_else(|| {
-                AirportError::NotFound(format!("No data found for IATA code: {}", iata_code))
-            })
+        let code = iata_key(iata_code).ok_or_else(|| {
+            invalid("Invalid IATA format. Please provide a 3-letter code, e.g. 'AAA'")
+        })?;
+        index::BY_IATA.first(&code).ok_or_else(|| {
+            AirportError::NotFound(format!("No data found for IATA code: {}", iata_code))
+        })
     }
 
     /// Finds all airports matching a 3-letter IATA code.
     ///
-    /// Returns a `Vec` of references (usually 0 or 1 results).
+    /// Returns a `Vec` of references (usually 0 or 1 results), empty for anything that is
+    /// not 3 letters.
     pub fn get_airports_by_iata(&self, iata_code: &str) -> Vec<&Airport> {
-        let code = iata_code.trim().to_uppercase();
-        AIRPORTS
-            .iter()
-            .filter(|a| a.iata.eq_ignore_ascii_case(&code))
-            .collect()
+        iata_key(iata_code).map_or_else(Vec::new, |code| index::BY_IATA.get(&code).to_vec())
     }
 
     /// Finds an airport by its 4-letter ICAO code.
     ///
-    /// Returns the first matching airport, or an error if not found.
+    /// Returns [`AirportError::InvalidInput`] unless the trimmed code is 4 letters or
+    /// digits, and [`AirportError::NotFound`] when no airport has it.
     pub fn get_airport_by_icao(&self, icao_code: &str) -> Result<&Airport> {
-        let code = icao_code.trim().to_uppercase();
-        AIRPORTS
-            .iter()
-            .find(|a| a.icao.eq_ignore_ascii_case(&code))
-            .ok_or_else(|| {
-                AirportError::NotFound(format!("No data found for ICAO code: {}", icao_code))
-            })
+        let code = icao_key(icao_code).ok_or_else(|| {
+            invalid("Invalid ICAO format. Please provide a 4-character code, e.g. 'NTGA'")
+        })?;
+        index::BY_ICAO.first(&code).ok_or_else(|| {
+            AirportError::NotFound(format!("No data found for ICAO code: {}", icao_code))
+        })
     }
 
-    /// Finds all airports matching a 4-letter ICAO code.
+    /// Finds all airports matching a 4-letter ICAO code. Empty for anything that is not
+    /// 4 letters or digits.
     pub fn get_airports_by_icao(&self, icao_code: &str) -> Vec<&Airport> {
-        let code = icao_code.trim().to_uppercase();
-        AIRPORTS
-            .iter()
-            .filter(|a| a.icao.eq_ignore_ascii_case(&code))
-            .collect()
+        icao_key(icao_code).map_or_else(Vec::new, |code| index::BY_ICAO.get(&code).to_vec())
     }
 
     /// Searches for airports by name (case- and accent-insensitive partial match, so
-    /// "Zurich" matches "Zürich"). The query needs at least 2 Latin letters or digits.
+    /// "Zurich" matches "Zürich"). The query must be at most 100 characters with at least
+    /// 2 Latin letters or digits.
     /// For city-aware, ranked results use [`AirportData::search`].
     pub fn search_by_name(&self, query: &str) -> Result<Vec<&Airport>> {
+        if query.chars().count() > MAX_QUERY_CHARS {
+            return Err(invalid("Search query must not exceed 100 characters"));
+        }
         let q = normalize_text(query);
         if q.len() < 2 {
             return Err(AirportError::InvalidInput(
@@ -505,35 +601,25 @@ impl AirportData {
         radius_km: f64,
         limit: usize,
     ) -> Vec<NearbyAirport> {
-        let mut results = self.find_nearby_airports(lat, lon, radius_km);
-        results.truncate(limit);
-        results
+        if check_coordinates(lat, lon).is_err() || radius_km.is_nan() || radius_km < 0.0 {
+            return Vec::new();
+        }
+        index::within(lat, lon, radius_km)
+            .into_iter()
+            .take(limit)
+            .map(|(distance, airport)| NearbyAirport {
+                airport: airport.clone(),
+                distance,
+            })
+            .collect()
     }
 
     /// Finds airports within a specified radius (km) of given coordinates.
     ///
-    /// Results are sorted by distance (nearest first).
+    /// Results are sorted by distance (nearest first). Coordinates out of range, and a
+    /// negative or NaN radius, match nothing.
     pub fn find_nearby_airports(&self, lat: f64, lon: f64, radius_km: f64) -> Vec<NearbyAirport> {
-        let mut results: Vec<NearbyAirport> = AIRPORTS
-            .iter()
-            .filter_map(|a| {
-                let dist = haversine_distance(lat, lon, a.latitude, a.longitude);
-                if dist <= radius_km {
-                    Some(NearbyAirport {
-                        airport: a.clone(),
-                        distance: dist,
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect();
-        results.sort_by(|a, b| {
-            a.distance
-                .partial_cmp(&b.distance)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        results
+        self.find_nearby_airports_with_limit(lat, lon, radius_km, usize::MAX)
     }
 
     /// Calculates the great-circle distance between two airports in kilometers.
@@ -552,36 +638,22 @@ impl AirportData {
 
     /// Finds the single nearest airport to given coordinates.
     ///
-    /// Optionally applies filters to narrow the search.
+    /// Optionally applies filters to narrow the search. The distance is rounded to 2
+    /// decimals. Returns [`AirportError::InvalidInput`] for NaN or out-of-range coordinates.
     pub fn find_nearest_airport(
         &self,
         lat: f64,
         lon: f64,
         filter: Option<&AirportFilter>,
     ) -> Result<NearbyAirport> {
-        let mut best: Option<NearbyAirport> = None;
-
-        for airport in AIRPORTS.iter() {
-            if let Some(f) = filter {
-                if !matches_filter(airport, f) {
-                    continue;
-                }
-            }
-            let dist = haversine_distance(lat, lon, airport.latitude, airport.longitude);
-            let is_closer = match &best {
-                Some(b) => dist < b.distance,
-                None => true,
-            };
-            if is_closer {
-                best = Some(NearbyAirport {
-                    airport: airport.clone(),
-                    distance: dist,
-                });
-            }
-        }
-
-        best.ok_or_else(|| {
-            AirportError::NotFound("No airport found matching the criteria".to_string())
+        check_coordinates(lat, lon)?;
+        let (distance, airport) =
+            index::nearest(lat, lon, |a| filter.is_none_or(|f| matches_filter(a, f))).ok_or_else(
+                || AirportError::NotFound("No airport found matching the criteria".to_string()),
+            )?;
+        Ok(NearbyAirport {
+            airport: airport.clone(),
+            distance: (distance * 100.0).round() / 100.0,
         })
     }
 
@@ -591,22 +663,18 @@ impl AirportData {
 
     /// Finds all airports in a specific country.
     pub fn get_airports_by_country_code(&self, country_code: &str) -> Vec<&Airport> {
-        let cc = country_code.trim().to_uppercase();
-        AIRPORTS
-            .iter()
-            .filter(|a| a.country_code.eq_ignore_ascii_case(&cc))
-            .collect()
+        index::BY_COUNTRY
+            .get(&country_code.trim().to_uppercase())
+            .to_vec()
     }
 
     /// Finds all airports on a specific continent.
     ///
     /// Continent codes: AS, EU, NA, SA, AF, OC, AN
     pub fn get_airports_by_continent(&self, continent_code: &str) -> Vec<&Airport> {
-        let cc = continent_code.trim().to_uppercase();
-        AIRPORTS
-            .iter()
-            .filter(|a| a.continent.eq_ignore_ascii_case(&cc))
-            .collect()
+        index::BY_CONTINENT
+            .get(&continent_code.trim().to_uppercase())
+            .to_vec()
     }
 
     /// Finds airports by their type.
@@ -636,12 +704,9 @@ impl AirportData {
 
     /// Finds all airports within a specific timezone. A retired spelling finds the
     /// airports under its current name: "Europe/Kiev" finds those in "Europe/Kyiv".
+    /// A blank name matches nothing.
     pub fn get_airports_by_timezone(&self, timezone: &str) -> Vec<&Airport> {
-        let key = tz_key(timezone.trim());
-        AIRPORTS
-            .iter()
-            .filter(|a| tz_key(&a.timezone) == key)
-            .collect()
+        index::BY_TIMEZONE.get(tz_key(timezone.trim())).to_vec()
     }
 
     /// Finds airports matching multiple criteria.
@@ -815,39 +880,48 @@ impl AirportData {
     /// Gets the largest airports on a continent sorted by runway length or
     /// elevation.
     ///
-    /// `sort_by` can be `"runway"` (default) or `"elevation"`.
+    /// `sort_by` can be `"runway"` (default) or `"elevation"`; anything else means runway.
+    /// [`AirportData::largest_airports_by_continent`] checks its arguments and does not
+    /// clone the airports.
     pub fn get_largest_airports_by_continent(
         &self,
         continent_code: &str,
         limit: usize,
         sort_by: &str,
     ) -> Vec<Airport> {
-        let mut airports: Vec<Airport> = self
-            .get_airports_by_continent(continent_code)
+        let sort_by = match sort_by.to_lowercase().as_str() {
+            "elevation" => SortBy::Elevation,
+            _ => SortBy::Runway,
+        };
+        largest(continent_code, limit, sort_by)
             .into_iter()
             .cloned()
-            .collect();
+            .collect()
+    }
 
-        match sort_by.to_lowercase().as_str() {
-            "elevation" => {
-                airports.sort_by(|a, b| {
-                    let ea = a.elevation_ft.unwrap_or(0);
-                    let eb = b.elevation_ft.unwrap_or(0);
-                    eb.cmp(&ea)
-                });
-            }
-            _ => {
-                // Default: sort by runway length
-                airports.sort_by(|a, b| {
-                    let ra = a.runway_length.unwrap_or(0);
-                    let rb = b.runway_length.unwrap_or(0);
-                    rb.cmp(&ra)
-                });
-            }
+    /// Gets the airports on a continent with the longest runways or highest elevations.
+    ///
+    /// `limit` must be between 1 and 1000. Returns an empty `Vec` for an unknown continent.
+    ///
+    /// # Example
+    /// ```
+    /// use airport_data::{AirportData, SortBy};
+    /// let db = AirportData::new();
+    /// let top = db.largest_airports_by_continent("AS", 5, SortBy::Runway).unwrap();
+    /// assert_eq!(top.len(), 5);
+    /// ```
+    pub fn largest_airports_by_continent(
+        &self,
+        continent_code: &str,
+        limit: usize,
+        sort_by: SortBy,
+    ) -> Result<Vec<&'static Airport>> {
+        if !(1..=1000).contains(&limit) {
+            return Err(invalid(
+                "Invalid limit. Must be an integer between 1 and 1000",
+            ));
         }
-
-        airports.truncate(limit);
-        airports
+        Ok(largest(continent_code, limit, sort_by))
     }
 
     // =======================================================================
@@ -866,11 +940,17 @@ impl AirportData {
 
     /// Calculates distances between all pairs of airports in a list.
     ///
-    /// Requires at least 2 valid codes.
+    /// Requires 2 to 100 valid codes.
     pub fn calculate_distance_matrix(&self, codes: &[&str]) -> Result<DistanceMatrix> {
         if codes.len() < 2 {
             return Err(AirportError::InvalidInput(
                 "At least 2 airport codes are required for a distance matrix".to_string(),
+            ));
+        }
+
+        if codes.len() > MAX_MATRIX_CODES {
+            return Err(invalid(
+                "Too many codes for distance matrix. Maximum allowed is 100",
             ));
         }
 
@@ -921,26 +1001,14 @@ impl AirportData {
     ///
     /// Case-insensitive; returns false for anything that is not 3 letters.
     pub fn validate_iata_code(&self, code: &str) -> bool {
-        let trimmed = code.trim();
-        if trimmed.len() != 3 || !trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
-            return false;
-        }
-        AIRPORTS
-            .iter()
-            .any(|a| a.iata.eq_ignore_ascii_case(trimmed))
+        iata_key(code).is_some_and(|code| index::BY_IATA.first(&code).is_some())
     }
 
     /// Validates if an ICAO code exists in the database.
     ///
     /// Case-insensitive; returns false for anything that is not 4 letters or digits.
     pub fn validate_icao_code(&self, code: &str) -> bool {
-        let trimmed = code.trim();
-        if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return false;
-        }
-        AIRPORTS
-            .iter()
-            .any(|a| a.icao.eq_ignore_ascii_case(trimmed))
+        icao_key(code).is_some_and(|code| index::BY_ICAO.first(&code).is_some())
     }
 
     /// Gets the count of airports matching the given filters.
@@ -967,25 +1035,12 @@ impl AirportData {
 
     /// Resolves an airport code (tries IATA first, then ICAO).
     fn resolve_airport(&self, code: &str) -> Result<&Airport> {
-        let trimmed = code.trim();
-        // Try IATA first (3 chars)
-        if let Some(a) = AIRPORTS
-            .iter()
-            .find(|a| !a.iata.is_empty() && a.iata.eq_ignore_ascii_case(trimmed))
-        {
-            return Ok(a);
-        }
-        // Try ICAO
-        if let Some(a) = AIRPORTS
-            .iter()
-            .find(|a| !a.icao.is_empty() && a.icao.eq_ignore_ascii_case(trimmed))
-        {
-            return Ok(a);
-        }
-        Err(AirportError::NotFound(format!(
-            "No airport found for code: {}",
-            code
-        )))
+        // Not limited to well-formed codes: the dataset has an IATA code with a digit (YR6).
+        let key = code.trim().to_uppercase();
+        index::BY_IATA
+            .first(&key)
+            .or_else(|| index::BY_ICAO.first(&key))
+            .ok_or_else(|| AirportError::NotFound(format!("No airport found for code: {}", code)))
     }
 }
 
@@ -1018,7 +1073,9 @@ mod tests {
         ]"#;
         let airports: Vec<Airport> = serde_json::from_str(json).unwrap();
         for a in &airports {
-            assert_eq!(a.utc, None);
+            #[allow(deprecated)]
+            let utc = a.utc;
+            assert_eq!(utc, None);
             assert_eq!(a.elevation_ft, None);
             assert_eq!(a.runway_length, None);
         }
