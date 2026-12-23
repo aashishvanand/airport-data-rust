@@ -24,7 +24,9 @@ jobs:
           curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/upstream.json" \
             https://raw.githubusercontent.com/aashishvanand/airport-data-js/main/data/airports.json
           # Compare the values, not the formatting.
-          if cmp <(jq -cS . data/airports.json) <(jq -cS . "$RUNNER_TEMP/upstream.json"); then
+          jq -cS . data/airports.json > "$RUNNER_TEMP/ours.txt"
+          jq -cS . "$RUNNER_TEMP/upstream.json" > "$RUNNER_TEMP/theirs.txt"
+          if cmp "$RUNNER_TEMP/ours.txt" "$RUNNER_TEMP/theirs.txt"; then
             echo "data/airports.json is up to date."
           else
             echo "::error::data/airports.json differs from airport-data-js main"

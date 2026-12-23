@@ -148,8 +148,18 @@ fn invalid_arguments_are_rejected() {
         ),
         (
             "searchByName",
-            json!({"query": "x".repeat(1001)}),
-            "must have at most 1000",
+            json!({"query": "x"}),
+            "query must have at least 2 characters",
+        ),
+        (
+            "getAutocompleteSuggestions",
+            json!({"query": "x".repeat(101)}),
+            "query must have at most 100 characters",
+        ),
+        (
+            "getAirportLinks",
+            json!({"code": "x".repeat(1001)}),
+            "code must have at most 1000 characters",
         ),
     ] {
         let message = rejects(name, args);
@@ -192,6 +202,17 @@ fn arguments_reach_the_library() {
         found.as_array().unwrap().len()
     );
     assert!(found.as_array().unwrap().iter().any(|a| a["iata"] == "LHR"));
+
+    // The time zone filter accepts retired spellings and applies to every filter tool.
+    let kyiv = json!({"time": "Europe/Kiev"});
+    let count = run("getAirportCount", kyiv.clone());
+    assert!(count.as_u64().unwrap() > 0);
+    assert_eq!(count, run("findAirports", kyiv).as_array().unwrap().len());
+    let nearest = run(
+        "findNearestAirport",
+        json!({"lat": 1.35, "lon": 103.99, "time": "Europe/London"}),
+    );
+    assert_eq!(nearest["time"], "Europe/London");
 
     let highest = run(
         "getLargestAirportsByContinent",

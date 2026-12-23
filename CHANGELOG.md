@@ -12,7 +12,6 @@ Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-j
 
 - **LLM tools** (feature `tools`, off by default): `airport_tools()` returns the JSON Schema tool definitions of airport-data-js for the functions this library has, and `execute_tool(name, args)` checks the arguments against the schema and runs the call ([#15](https://github.com/aashishvanand/airport-data-rust/issues/15)).
 - **`largest_airports_by_continent`** takes a `SortBy`, checks its limit (1-1000) and returns references instead of copies.
-- `AirportFilter` has `timezone` (retired spellings included), `iata`, `icao` and `airport` fields.
 - `get_utc_offset_now`, `get_local_time_now` and `format_airport_time_now`.
 - `Airport` implements `PartialEq`; `AirportError` implements `PartialEq` and `Eq`.
 
@@ -37,7 +36,7 @@ Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-j
 ### 🔧 Tooling
 
 - The published crate contains only the sources, tests, benchmarks, dataset and docs.
-- Publishing skips versions already on crates.io and creates a git tag and GitHub Release.
+- Publishing waits for CI, needs a changelog section for the version, skips versions already on crates.io, and creates a git tag and GitHub Release.
 - CI checks the dataset, the minimum Rust version, each feature set, dependencies (`cargo audit`), the package and coverage. CodeQL, OpenSSF Scorecard and a weekly comparison with the airport-data-js dataset run too. Actions are pinned to commits.
 - `cargo bench` measures the lookups.
 

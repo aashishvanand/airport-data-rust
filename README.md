@@ -175,8 +175,6 @@ let nyc = db.find_airports(&AirportFilter {
 });
 ```
 
-`AirportFilter` can gain fields in minor releases, so always end it with `..Default::default()`.
-
 ### Links, Largest Airports and Bulk Lookups
 
 ```rust

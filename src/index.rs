@@ -1,6 +1,6 @@
 //! Lazily built lookup indexes: exact-match maps, and a latitude index for geo queries.
 
-use crate::{haversine_distance, matches_filter, tz_key, Airport, AirportFilter, AIRPORTS};
+use crate::{haversine_distance, tz_key, Airport, AIRPORTS};
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
 
@@ -79,11 +79,11 @@ pub(crate) fn within(lat: f64, lon: f64, radius_km: f64) -> Vec<(f64, &'static A
     hits.into_iter().map(|(d, i)| (d, &AIRPORTS[i])).collect()
 }
 
-/// The nearest airport that passes `filter`; the first in the dataset wins a tie.
+/// The nearest airport for which `matches` is true; the first in the dataset wins a tie.
 pub(crate) fn nearest(
     lat: f64,
     lon: f64,
-    filter: Option<&AirportFilter>,
+    matches: impl Fn(&Airport) -> bool,
 ) -> Option<(f64, &'static Airport)> {
     let rows = &*BY_LATITUDE;
     let mut above = rows.partition_point(|r| r.0 < lat);
@@ -108,7 +108,7 @@ pub(crate) fn nearest(
             break; // every remaining airport is further away
         }
         let a = &AIRPORTS[i];
-        if filter.is_some_and(|f| !matches_filter(a, f)) {
+        if !matches(a) {
             continue;
         }
         let distance = haversine_distance(lat, lon, a.latitude, a.longitude);

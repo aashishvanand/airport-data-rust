@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main, release]
+    branches: [main]
+  workflow_call: # publish.yml runs these checks on release
   pull_request:
     branches: [main, release]
 
@@ -159,6 +160,7 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - run: cargo llvm-cov --all-features --summary-only | tee coverage.txt
+        shell: bash # sets pipefail, so a cargo failure fails the step
       - name: Add to the job summary
         run: |
           { echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

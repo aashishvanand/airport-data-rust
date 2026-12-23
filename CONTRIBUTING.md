@@ -103,11 +103,12 @@ Publishing is handled automatically via CI/CD. Only maintainers can publish.
    - **Patch** (`1.0.x`) — bug fixes, data updates
    - **Minor** (`1.x.0`) — new features, backward-compatible
    - **Major** (`x.0.0`) — breaking API changes
+   Rename the `[Unreleased]` section of `CHANGELOG.md` to the new version; publishing fails without it.
 2. Commit the version bump to `main`:
    ```bash
    # Edit Cargo.toml version
    cargo check  # updates Cargo.lock
-   git add Cargo.toml Cargo.lock
+   git add Cargo.toml Cargo.lock CHANGELOG.md
    git commit -m "chore: bump version to X.Y.Z"
    git push origin main
    ```

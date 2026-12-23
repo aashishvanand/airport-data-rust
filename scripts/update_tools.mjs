@@ -20,6 +20,11 @@ const find = name => tools.find(tool => tool.name === name);
 // Searches in other scripts are not supported here.
 find('search').description = find('search').description.replace(/ City and airport names in other scripts.*$/, '');
 
+// The library's limits, which airport-data-js only mentions in the descriptions.
+for (const name of ['searchByName', 'getAutocompleteSuggestions']) {
+    Object.assign(find(name).parameters.properties.query, { minLength: 2, maxLength: 100 });
+}
+
 // Times are formatted with a strftime pattern, not Intl options.
 const format = find('formatAirportTime');
 format.description = "Format a moment as a human-readable string in the airport's local time zone.";

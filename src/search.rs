@@ -639,12 +639,12 @@ impl AirportData {
     /// Some airports list the municipality they are in rather than the metro area they
     /// serve (EWR is "Newark"); use [`AirportData::get_airports_by_city_code`] for metros.
     pub fn get_airports_by_city(&self, city: &str) -> Result<Vec<&'static Airport>> {
-        let key = normalize_text(city);
         if city.chars().count() > crate::MAX_QUERY_CHARS {
             return Err(AirportError::InvalidInput(
                 "City must not exceed 100 characters".to_string(),
             ));
         }
+        let key = normalize_text(city);
         if key.is_empty() {
             return Err(AirportError::InvalidInput(
                 "City must be a non-empty string".to_string(),

@@ -94,36 +94,6 @@ fn largest_airports() {
     }
 }
 
-#[test]
-fn new_filters() {
-    let db = AirportData::new();
-    let find = |filter: AirportFilter| db.find_airports(&filter);
-    let kyiv = find(AirportFilter {
-        timezone: Some(" Europe/Kiev ".into()),
-        ..Default::default()
-    });
-    assert_eq!(kyiv, db.get_airports_by_timezone("Europe/Kyiv"));
-    assert!(!kyiv.is_empty());
-    for filter in [
-        AirportFilter {
-            iata: Some("sin".into()),
-            ..Default::default()
-        },
-        AirportFilter {
-            icao: Some("wsss".into()),
-            ..Default::default()
-        },
-        AirportFilter {
-            airport: Some("Singapore Changi Airport".into()),
-            ..Default::default()
-        },
-    ] {
-        let found = find(filter);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].iata, "SIN");
-    }
-}
-
 /// Independent great-circle distance, to compare the latitude index with a full scan.
 fn distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());

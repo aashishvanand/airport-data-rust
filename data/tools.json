@@ -86,7 +86,9 @@
       "properties": {
         "query": {
           "type": "string",
-          "description": "Airport name or partial name to search for (2-100 characters)"
+          "description": "Airport name or partial name to search for (2-100 characters)",
+          "minLength": 2,
+          "maxLength": 100
         }
       },
       "required": [
@@ -173,7 +175,9 @@
       "properties": {
         "query": {
           "type": "string",
-          "description": "Partial search query (2-100 characters)"
+          "description": "Partial search query (2-100 characters)",
+          "minLength": 2,
+          "maxLength": 100
         }
       },
       "required": [

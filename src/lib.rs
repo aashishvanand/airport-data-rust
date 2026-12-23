@@ -292,14 +292,6 @@ pub struct AirportFilter {
     pub city_code: Option<String>,
     /// FAA location identifier (e.g. "80F").
     pub faa_code: Option<String>,
-    /// IANA time zone (e.g. "Europe/London"). A retired spelling matches its current name.
-    pub timezone: Option<String>,
-    /// 3-letter IATA code.
-    pub iata: Option<String>,
-    /// 4-character ICAO code.
-    pub icao: Option<String>,
-    /// Exact airport name (use `search_by_name` for a partial match).
-    pub airport: Option<String>,
 }
 
 /// Ranking for [`AirportData::largest_airports_by_continent`].
@@ -486,26 +478,6 @@ fn matches_filter(airport: &Airport, filter: &AirportFilter) -> bool {
             return false;
         }
     }
-    if let Some(ref tz) = filter.timezone {
-        if tz_key(&airport.timezone) != tz_key(tz.trim()) {
-            return false;
-        }
-    }
-    if let Some(ref code) = filter.iata {
-        if !airport.iata.eq_ignore_ascii_case(code.trim()) {
-            return false;
-        }
-    }
-    if let Some(ref code) = filter.icao {
-        if !airport.icao.eq_ignore_ascii_case(code.trim()) {
-            return false;
-        }
-    }
-    if let Some(ref name) = filter.airport {
-        if airport.airport != *name {
-            return false;
-        }
-    }
     true
 }
 
@@ -675,9 +647,10 @@ impl AirportData {
         filter: Option<&AirportFilter>,
     ) -> Result<NearbyAirport> {
         check_coordinates(lat, lon)?;
-        let (distance, airport) = index::nearest(lat, lon, filter).ok_or_else(|| {
-            AirportError::NotFound("No airport found matching the criteria".to_string())
-        })?;
+        let (distance, airport) =
+            index::nearest(lat, lon, |a| filter.is_none_or(|f| matches_filter(a, f))).ok_or_else(
+                || AirportError::NotFound("No airport found matching the criteria".to_string()),
+            )?;
         Ok(NearbyAirport {
             airport: airport.clone(),
             distance: (distance * 100.0).round() / 100.0,

@@ -14,12 +14,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Publish
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,9 +49,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "published=$published" >> "$GITHUB_OUTPUT"
 
-      - name: Test
-        if: steps.version.outputs.published == 'false'
-        run: cargo test --all-features --verbose
+      - name: Check that the changelog covers this version
+        run: scripts/release_notes.sh "$VERSION"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
 
       - name: Publish
         if: steps.version.outputs.published == 'false'
@@ -68,14 +75,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.publish.outputs.version }}
+          ALREADY_PUBLISHED: ${{ needs.publish.outputs.published }}
         run: |
           if gh release view "v$VERSION" > /dev/null 2>&1; then
             echo "Release v$VERSION already exists."
             exit 0
           fi
-          # The CHANGELOG.md section of this version, without its heading.
-          awk -v heading="## [$VERSION]" '
-            index($0, "## [") == 1 { found = index($0, heading) == 1; next }
-            found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" --target "$GITHUB_SHA" \
+          commit=$GITHUB_SHA
+          if [ "$ALREADY_PUBLISHED" = true ]; then
+            # An earlier run published the crate, maybe from another commit. Cargo records
+            # that commit in the crate, so tag it rather than the current one.
+            curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/published.crate" \
+              "https://static.crates.io/crates/airport-data/airport-data-$VERSION.crate"
+            commit=$(tar -xzOf "$RUNNER_TEMP/published.crate" \
+              "airport-data-$VERSION/.cargo_vcs_info.json" | jq -er .git.sha1)
+          fi
+          scripts/release_notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --target "$commit" \
             --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
