@@ -165,6 +165,11 @@ impl AirportData {
         Ok(offset_seconds(tz, at) as f64 / 3600.0)
     }
 
+    /// [`AirportData::get_utc_offset`] for the current moment.
+    pub fn get_utc_offset_now(&self, code: &str) -> Result<f64> {
+        self.get_utc_offset(code, Utc::now())
+    }
+
     /// Returns the local date and time at an airport for instant `at`, accounting for
     /// daylight saving time.
     pub fn get_local_time(&self, code: &str, at: DateTime<Utc>) -> Result<AirportLocalTime> {
@@ -188,9 +193,14 @@ impl AirportData {
         })
     }
 
+    /// [`AirportData::get_local_time`] for the current moment.
+    pub fn get_local_time_now(&self, code: &str) -> Result<AirportLocalTime> {
+        self.get_local_time(code, Utc::now())
+    }
+
     /// Formats instant `at` in an airport's local time with a `chrono` format string
     /// (`strftime`-style). An empty format means [`DEFAULT_TIME_FORMAT`]
-    /// ("Nov 10, 2026, 9:00 AM").
+    /// ("Nov 10, 2026, 9:00 AM"). Month and day names are always English.
     ///
     /// # Example
     /// ```
@@ -232,5 +242,10 @@ impl AirportData {
         )
         .map_err(|_| AirportError::InvalidInput(format!("Invalid time format: {}", format)))?;
         Ok(out)
+    }
+
+    /// [`AirportData::format_airport_time`] for the current moment.
+    pub fn format_airport_time_now(&self, code: &str, format: &str) -> Result<String> {
+        self.format_airport_time(code, Utc::now(), format)
     }
 }

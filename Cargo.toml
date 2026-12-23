@@ -1,7 +1,8 @@
 [package]
 name = "airport-data"
-version = "1.1.1"
+version = "2.0.0"
 edition = "2021"
+rust-version = "1.82"
 authors = ["Aashish Vivekanand"]
 description = "A comprehensive Rust library for retrieving airport information by IATA codes, ICAO codes, and various other criteria"
 license = "CC-BY-4.0"
@@ -11,6 +12,17 @@ documentation = "https://docs.rs/airport-data"
 keywords = ["airport", "iata", "icao", "aviation", "flight"]
 categories = ["data-structures", "science::geo"]
 readme = "README.md"
+include = [
+    "/src",
+    "/tests",
+    "/benches",
+    "/data/airports.json",
+    "/data/tools.json",
+    "/build.rs",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -21,9 +33,25 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 chrono-tz = { version = "0.10", optional = true }
 
 [features]
-default = ["time"]
+default = ["full", "time"]
+# Every airport and every field. Without it the crate embeds the smaller lite dataset:
+# only airports with an IATA code, no URLs, coordinates rounded to 4 decimals (~11 m).
+full = []
 # DST-aware local time helpers (get_utc_offset, get_local_time, format_airport_time).
 time = ["dep:chrono", "dep:chrono-tz"]
+# JSON Schema tool definitions and a dispatcher for LLM function calling.
+tools = []
 
 [build-dependencies]
 flate2 = "1"
+serde_json = "1"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[bench]]
+name = "lookups"
+harness = false

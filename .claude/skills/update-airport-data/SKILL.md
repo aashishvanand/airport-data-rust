@@ -71,6 +71,7 @@ Edit `version` in `Cargo.toml`, then run `cargo check` so `Cargo.lock` picks it 
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo test --no-default-features --features time,tools   # lite dataset, expected values in tests/lite.rs
 ```
 
 If a test fails, confirm the failure comes from a real data change (new airport count, corrected

@@ -20,14 +20,30 @@ cargo build
 ### Running Tests
 
 ```bash
-cargo test
+cargo test --all-features
+cargo test --no-default-features                       # lite dataset
+cargo test --no-default-features --features time,tools # lite dataset, other features on
 ```
 
 ### Running Lints
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+### Benchmarks
+
+```bash
+cargo bench
+```
+
+### Updating the LLM tool definitions
+
+`data/tools.json` is generated from airport-data-js (needs Node 22.18 or later):
+
+```bash
+node scripts/update_tools.mjs ../airport-data-js/src/tools.ts
 ```
 
 ## Development Workflow
@@ -88,11 +104,12 @@ Publishing is handled automatically via CI/CD. Only maintainers can publish.
    - **Patch** (`1.0.x`) — bug fixes, data updates
    - **Minor** (`1.x.0`) — new features, backward-compatible
    - **Major** (`x.0.0`) — breaking API changes
+   Rename the `[Unreleased]` section of `CHANGELOG.md` to the new version; publishing fails without it.
 2. Commit the version bump to `main`:
    ```bash
    # Edit Cargo.toml version
    cargo check  # updates Cargo.lock
-   git add Cargo.toml Cargo.lock
+   git add Cargo.toml Cargo.lock CHANGELOG.md
    git commit -m "chore: bump version to X.Y.Z"
    git push origin main
    ```
@@ -104,7 +121,8 @@ Publishing is handled automatically via CI/CD. Only maintainers can publish.
    ```
 4. The push to `release` triggers:
    - CI checks (fmt, clippy, tests on Linux/macOS/Windows)
-   - Auto-publish to [crates.io](https://crates.io/crates/airport-data)
+   - Auto-publish to [crates.io](https://crates.io/crates/airport-data), unless that version is already there
+   - A `vX.Y.Z` tag and GitHub Release with that version's `CHANGELOG.md` section
 5. Switch back to `main`:
    ```bash
    git checkout main

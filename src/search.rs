@@ -634,11 +634,16 @@ impl AirportData {
     /// Finds airports serving a city: a case- and accent-insensitive exact match on the
     /// city name, major scheduled-service airports first. Common former and alternative
     /// names are recognized ("Bombay", "Peking", "Athens", "Roma"). Returns an empty
-    /// `Vec` when nothing matches.
+    /// `Vec` when nothing matches. The name must be at most 100 characters.
     ///
     /// Some airports list the municipality they are in rather than the metro area they
     /// serve (EWR is "Newark"); use [`AirportData::get_airports_by_city_code`] for metros.
     pub fn get_airports_by_city(&self, city: &str) -> Result<Vec<&'static Airport>> {
+        if city.chars().count() > crate::MAX_QUERY_CHARS {
+            return Err(AirportError::InvalidInput(
+                "City must not exceed 100 characters".to_string(),
+            ));
+        }
         let key = normalize_text(city);
         if key.is_empty() {
             return Err(AirportError::InvalidInput(

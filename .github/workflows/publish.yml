@@ -4,29 +4,92 @@ on:
   push:
     branches: [release]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Publish
+    needs: ci
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-publish-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-publish-
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # No build cache here: only what is in the repository goes into a release.
 
-      # Run tests before publishing
-      - run: cargo test --verbose
+      - name: Check whether this version is already published
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          curl --fail --silent --show-error --retry 3 \
+            https://index.crates.io/ai/rp/airport-data > published.jsonl
+          if jq -e --arg v "$version" 'select(.vers == $v)' published.jsonl > /dev/null; then
+            echo "Version $version is already on crates.io; nothing to publish."
+            published=true
+          else
+            published=false
+          fi
+          rm published.jsonl
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
 
-      # Publish to crates.io
-      - run: cargo publish --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      - name: Check that the changelog covers this version
+        run: scripts/release_notes.sh "$VERSION"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Publish
+        if: steps.version.outputs.published == 'false'
+        run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  release:
+    name: Tag and GitHub Release
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # creates the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the release unless it exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+          ALREADY_PUBLISHED: ${{ needs.publish.outputs.published }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "Release v$VERSION already exists."
+            exit 0
+          fi
+          commit=$GITHUB_SHA
+          if [ "$ALREADY_PUBLISHED" = true ]; then
+            # An earlier run published the crate, maybe from another commit. Cargo records
+            # that commit in the crate, so tag it rather than the current one.
+            curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/published.crate" \
+              "https://static.crates.io/crates/airport-data/airport-data-$VERSION.crate"
+            commit=$(tar -xzOf "$RUNNER_TEMP/published.crate" \
+              "airport-data-$VERSION/.cargo_vcs_info.json" | jq -er .git.sha1)
+          fi
+          scripts/release_notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --target "$commit" \
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
