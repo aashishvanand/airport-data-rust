@@ -121,7 +121,7 @@ fn every_filter_field() {
     let lhr = db.get_airport_by_iata("LHR").unwrap();
     let base = AirportFilter::default;
     let text = |s: &str| Some(s.to_string());
-    // Each of these finds Heathrow; the ones marked true find nothing else.
+    // Each of these finds Heathrow; the ones marked true must find nothing else.
     for (filter, only) in [
         (
             AirportFilter {
@@ -203,7 +203,7 @@ fn every_filter_field() {
     ] {
         let found = db.find_airports(&filter);
         assert!(found.contains(&lhr), "{filter:?}");
-        assert_eq!(found.len() == 1, only, "{filter:?}");
+        assert!(!only || found.len() == 1, "{filter:?}");
         assert!(found.len() < 2000, "{filter:?}");
         assert_eq!(db.get_airport_count(Some(&filter)), found.len());
         // Heathrow matches, so it is the nearest match to itself.

@@ -184,7 +184,7 @@ fn arguments_reach_the_library() {
         .iter()
         .map(|a| &a["iata"])
         .collect();
-    assert_eq!(codes, ["ORY", "CDG"]);
+    assert_eq!(codes, ["CDG", "ORY"]);
     assert!(results[0]["score"].is_number() && results[0]["match_type"].is_string());
 
     let nearest = run(

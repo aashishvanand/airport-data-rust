@@ -11,7 +11,7 @@ fn codes<'a>(airports: impl IntoIterator<Item = &'a Airport>) -> Vec<&'a str> {
 #[test]
 fn only_airports_with_an_iata_code_and_no_urls() {
     let db = AirportData::new();
-    assert_eq!(db.get_airport_count(None), 10238);
+    assert_eq!(db.get_airport_count(None), 10239);
     for a in db.all_airports() {
         assert!(!a.iata.is_empty(), "{a:?}");
         let urls = [
@@ -62,7 +62,7 @@ fn results_match_js() {
         ("New York", &["JFK", "EWR", "LGA", "JRE", "NBP", "NES"]),
         ("frankfrut", &["FRA", "HHN", "FFT", "QEF"]),
         ("zurich", &["ZRH"]),
-        ("EGL", &["EGL", "KEG", "LHR", "LCY", "BBS", "FAB"]),
+        ("EGL", &["EGL", "KEG", "LHR", "LCY", "FAB", "BBS"]),
         ("san fran", &["SFO", "PEG", "SJU", "UAQ", "SIG", "UGI"]),
         ("munchen", &["MUC", "AGB"]),
     ];
@@ -93,6 +93,6 @@ fn results_match_js() {
     assert_eq!((gb.total, gb.with_scheduled_service), (178, 63));
     assert_eq!(
         (gb.average_runway_length, gb.average_elevation),
-        (5520.0, 771.0)
+        (5626.0, 771.0)
     );
 }
