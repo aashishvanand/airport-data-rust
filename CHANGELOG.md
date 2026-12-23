@@ -8,15 +8,33 @@ Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-j
 
 ## [Unreleased]
 
+The next release must be 2.0.0: it contains breaking changes.
+
+### ⚠️ Breaking Changes
+
+Invalid input is now an error where it used to give an empty or default result, as in airport-data-js ([#14](https://github.com/aashishvanand/airport-data-rust/issues/14)).
+
+- These return a `Result`; to upgrade, handle the error or add `?`:
+  - `find_nearby_airports` and `find_nearby_airports_with_limit`: NaN or out-of-range coordinates, a radius that is not a positive finite number, or a limit of 0.
+  - `get_airports_by_type` and `get_airports_by_type_with_limit`: a blank type or a limit of 0.
+  - `get_airports_by_timezone`: a blank name.
+  - `get_multiple_airports`: more than 500 codes.
+- `get_largest_airports_by_continent` takes a `SortBy` instead of a string, accepts limits from 1 to 1000, and returns `Result<Vec<&'static Airport>>` instead of `Vec<Airport>`. `"runway".parse::<SortBy>()` converts a string.
+- `NearbyAirport::airport` is a `&'static Airport` instead of a copy; call `.clone()` on it if you need an owned `Airport` ([#16](https://github.com/aashishvanand/airport-data-rust/issues/16)).
+- `AirportFilter` has new fields. Struct literals that list every field need `..Default::default()`.
+- `AirportError` is `#[non_exhaustive]`: a `match` on it needs a `_` arm ([#17](https://github.com/aashishvanand/airport-data-rust/issues/17)).
+
 ### 🆕 New Features
 
 - **LLM tools** (feature `tools`, off by default): `airport_tools()` returns the JSON Schema tool definitions of airport-data-js for the functions this library has, and `execute_tool(name, args)` checks the arguments against the schema and runs the call ([#15](https://github.com/aashishvanand/airport-data-rust/issues/15)).
-- **`largest_airports_by_continent`** takes a `SortBy`, checks its limit (1-1000) and returns references instead of copies.
+- **More filters**: `AirportFilter` also takes `iata`, `icao`, `airport`, `timezone` (retired spellings included), `elevation_ft`, `runway_length` and the URL fields.
+- `DEFAULT_NEARBY_RADIUS_KM`, the 100 km that airport-data-js searches by default.
 - `get_utc_offset_now`, `get_local_time_now` and `format_airport_time_now`.
 - `Airport` implements `PartialEq`; `AirportError` implements `PartialEq` and `Eq`.
 
 ### 🔄 Changes
 
+- Lookups return `&'static Airport`, so results can outlive the `AirportData` they came from.
 - `find_nearest_airport` rounds the distance to 2 decimals, like airport-data-js.
 - `search_by_name` and `get_airports_by_city` reject text over 100 characters, and `calculate_distance_matrix` more than 100 codes.
 - `Airport::utc` is deprecated: it is a July snapshot. Use `get_utc_offset`.
@@ -25,12 +43,12 @@ Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-j
 ### 🐛 Fixes
 
 - **Empty and malformed codes no longer match**: `get_airport_by_iata("")` and `get_airport_by_icao("")` returned the first airport without a code, and `get_airports_by_iata("")` all 8,527 of them. The single lookups now return `AirportError::InvalidInput` and the others an empty `Vec` ([#13](https://github.com/aashishvanand/airport-data-rust/issues/13)).
-- **`find_nearest_airport` rejects NaN and out-of-range coordinates** instead of returning an arbitrary airport. The nearby lookups return nothing for them.
+- **`find_nearest_airport` rejects NaN and out-of-range coordinates** instead of returning an arbitrary airport.
 
 ### 🚀 Performance
 
-- Code, country, continent and timezone lookups use hash indexes: an IATA lookup takes about 30 ns instead of 11 µs.
-- Geographic queries use a latitude index: about 0.3 µs instead of 400 µs for the nearest airport, and 35 µs instead of 450 µs for airports within 100 km of London.
+- Code, country, continent, timezone and type lookups use hash indexes: an IATA lookup takes about 30 ns instead of 11 µs.
+- Geographic queries use a latitude index: about 40 ns instead of 400 µs for the nearest airport, and 14 µs instead of 450 µs for airports within 100 km of London.
 - The embedded dataset is minified, so the first load is about 15% faster and peaks about 10% lower in memory.
 
 ### 🔧 Tooling

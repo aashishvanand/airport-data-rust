@@ -220,19 +220,34 @@ fn search_by_name_is_accent_insensitive() {
 #[test]
 fn nearby_and_type_limits() {
     let db = AirportData::new();
-    assert_eq!(db.find_nearby_airports(51.5074, -0.1278, 50.0).len(), 26);
-    let limited = db.find_nearby_airports_with_limit(51.5074, -0.1278, 50.0, 3);
     assert_eq!(
-        codes(limited.iter().map(|n| &n.airport)),
+        db.find_nearby_airports(51.5074, -0.1278, 50.0)
+            .unwrap()
+            .len(),
+        26
+    );
+    let limited = db
+        .find_nearby_airports_with_limit(51.5074, -0.1278, 50.0, 3)
+        .unwrap();
+    assert_eq!(
+        codes(limited.iter().map(|n| n.airport)),
         ["QQW", "QQU", "QQS"]
     );
-    let across = db.find_nearby_airports(-16.8, -179.99, 100.0);
+    let across = db.find_nearby_airports(-16.8, -179.99, 100.0).unwrap();
     assert_eq!(across[0].airport.iata, "TVU");
     assert_eq!(
-        codes(db.get_airports_by_type_with_limit("large_airport", 3)),
+        codes(
+            db.get_airports_by_type_with_limit("large_airport", 3)
+                .unwrap()
+        ),
         ["AAL", "ABE", "ABQ"]
     );
-    assert_eq!(db.get_airports_by_type_with_limit("airport", 5).len(), 5);
+    assert_eq!(
+        db.get_airports_by_type_with_limit("airport", 5)
+            .unwrap()
+            .len(),
+        5
+    );
 }
 
 #[test]
@@ -415,15 +430,18 @@ fn time_zone_names_and_lookup() {
     // ...but a zone IANA merged into another is still the airport's own zone.
     let yqt = db.get_airport_by_iata("YQT").unwrap();
     assert_eq!(yqt.timezone, "America/Thunder_Bay");
-    assert!(codes(db.get_airports_by_timezone("America/Yellowknife")).contains(&"YZF".to_string()));
+    assert!(
+        codes(db.get_airports_by_timezone("America/Yellowknife").unwrap())
+            .contains(&"YZF".to_string())
+    );
     // A retired spelling finds the airports under the current name.
     for (retired, current, member) in [
         ("Europe/Kiev", "Europe/Kyiv", "KBP"),
         (" America/Godthab ", "America/Nuuk", "GOH"),
     ] {
-        let want = codes(db.get_airports_by_timezone(current));
+        let want = codes(db.get_airports_by_timezone(current).unwrap());
         assert!(want.contains(&member.to_string()));
-        assert_eq!(codes(db.get_airports_by_timezone(retired)), want);
+        assert_eq!(codes(db.get_airports_by_timezone(retired).unwrap()), want);
     }
 }
 

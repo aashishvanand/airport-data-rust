@@ -130,8 +130,8 @@ use airport_data::AirportData;
 let db = AirportData::new();
 
 // Find airports within 50 km of a point (nearest first)
-let nearby = db.find_nearby_airports(1.3644, 103.9915, 50.0);
-let closest3 = db.find_nearby_airports_with_limit(1.3644, 103.9915, 50.0, 3);
+let nearby = db.find_nearby_airports(1.3644, 103.9915, 50.0).unwrap();
+let closest3 = db.find_nearby_airports_with_limit(1.3644, 103.9915, 50.0, 3).unwrap();
 
 // Calculate distance between two airports (in km)
 let distance = db.calculate_distance("SIN", "KUL").unwrap();
@@ -141,8 +141,8 @@ let nearest = db.find_nearest_airport(51.4700, -0.4543, None).unwrap();
 println!("{} is {} km away", nearest.airport.airport, nearest.distance);
 ```
 
-`find_nearest_airport` returns an error for NaN or out-of-range coordinates. The nearby lookups
-return an empty `Vec` for them.
+These return an error for NaN or out-of-range coordinates, and the nearby lookups also for a radius
+that is not a positive finite number.
 
 ### Filtering
 
@@ -154,9 +154,9 @@ let db = AirportData::new();
 // By country, continent, type, or timezone
 let sg_airports = db.get_airports_by_country_code("SG");
 let asia_airports = db.get_airports_by_continent("AS");
-let large = db.get_airports_by_type("large_airport");
-let first5 = db.get_airports_by_type_with_limit("large_airport", 5);
-let london_time = db.get_airports_by_timezone("Europe/London");
+let large = db.get_airports_by_type("large_airport").unwrap();
+let first5 = db.get_airports_by_type_with_limit("large_airport", 5).unwrap();
+let london_time = db.get_airports_by_timezone("Europe/London").unwrap();
 
 // Advanced filtering
 let filter = AirportFilter {
@@ -168,9 +168,10 @@ let filter = AirportFilter {
 };
 let results = db.find_airports(&filter);
 
-// City, metro code and FAA identifier filters
+// Other fields work too: codes, name, city, metro code, time zone, elevation, runway and URLs
 let nyc = db.find_airports(&AirportFilter {
     city_code: Some("NYC".to_string()),
+    timezone: Some("America/New_York".to_string()),
     ..Default::default()
 });
 ```
@@ -187,11 +188,11 @@ let links = db.get_airport_links("SIN").unwrap();
 println!("{:?} {:?}", links.website, links.wikipedia);
 
 // Longest runways or highest elevations on a continent (limit 1-1000)
-let longest = db.largest_airports_by_continent("AS", 5, SortBy::Runway).unwrap();
-let highest = db.largest_airports_by_continent("SA", 5, SortBy::Elevation).unwrap();
+let longest = db.get_largest_airports_by_continent("AS", 5, SortBy::Runway).unwrap();
+let highest = db.get_largest_airports_by_continent("SA", 5, SortBy::Elevation).unwrap();
 
-// Several airports at once, by IATA or ICAO code; None for unknown codes
-let airports = db.get_multiple_airports(&["SIN", "EGLL", "ZZZ"]);
+// Up to 500 airports at once, by IATA or ICAO code; None for unknown codes
+let airports = db.get_multiple_airports(&["SIN", "EGLL", "ZZZ"]).unwrap();
 assert!(airports[2].is_none());
 
 // Whether an airport has scheduled commercial service
@@ -293,7 +294,7 @@ Each `Airport` struct contains:
 
 ## How It Works
 
-The airport dataset (`airports.json`) is gzip-compressed at build time and embedded into the binary via `include_bytes!`. On first access, the data is decompressed and deserialized into memory, then cached for the lifetime of the process. Code, country, continent and timezone lookups use hash indexes, and geographic queries a latitude index, each built the first time it is needed. The `AirportData` struct is zero-cost to construct.
+The airport dataset (`airports.json`) is gzip-compressed at build time and embedded into the binary via `include_bytes!`. On first access, the data is decompressed and deserialized into memory, then cached for the lifetime of the process. Code, country, continent, timezone and type lookups use hash indexes, and geographic queries a latitude index, each built the first time it is needed. The `AirportData` struct is zero-cost to construct.
 
 ## Contributing
 
